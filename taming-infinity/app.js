@@ -367,7 +367,7 @@
     const apply = () => { document.documentElement.style.setProperty('--z', z); localStorage.setItem('gcu:zoom:' + ROLE, z); };
     apply();
     const box = document.createElement('span'); box.className = 'ctl';
-    box.innerHTML = '<button type="button" data-z="-1" title="Smaller text">A\u2212</button><button type="button" data-z="1" title="Bigger text">A+</button><button type="button" id="fs" title="Full screen on or off">\u26F6 Full screen</button>';
+    box.innerHTML = '<button type="button" data-z="-1" title="Smaller text">A\u2212</button><button type="button" data-z="1" title="Bigger text">A+</button>';
     top.insertBefore(box, net);
     if (ROLE === 'teacher') {
       const mb = document.createElement('button'); mb.type = 'button'; mb.className = 'menu'; mb.title = 'Hide or show the list of stages'; mb.textContent = '\u2630 Stages';
@@ -378,7 +378,6 @@
     box.onclick = e => {
       const b = e.target.closest('button'); if (!b) return;
       if (b.dataset.z) { z = Math.max(.8, Math.min(2.2, Math.round((z + .1 * b.dataset.z) * 10) / 10)); apply(); }
-      else if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen().catch(() => { });
     };
     let lock = null;
     const wake = async () => { try { if ('wakeLock' in navigator && !lock && document.visibilityState === 'visible') { lock = await navigator.wakeLock.request('screen'); lock.addEventListener('release', () => { lock = null; }); } } catch (e) { } };
@@ -397,9 +396,10 @@
       clock += s.min;
     }
     const hasFields = ['lead', 'gaps', 'mcq', 'kwt', 'claims', 'writing'].includes(st.type);
-    let tools = '<button type="button" class="btn ' + (T.stage === st.id ? '' : 'pri') + '" id="sendHere">' + (T.stage === st.id ? 'Student is here' : 'Send student here') + '</button>';
+    const idx = UNIT.stages.indexOf(st);
+    const topTools = '<button type="button" class="btn ' + (T.stage === st.id ? '' : 'pri') + '" id="sendHere">' + (T.stage === st.id ? 'Student is here' : 'Send student here') + '</button><button type="button" class="btn co" id="focus" title="Brings the student back to this stage and flashes it on his screen">Focus here</button>';
+    let tools = '<button type="button" class="btn' + (notesOpen ? ' pri' : '') + '" id="notesBtn">Teacher notes</button>';
     if (hasFields && st.keys) tools += T.ended[st.id] ? '<button type="button" class="btn" id="resume">Resume task</button>' : '<button type="button" class="btn co" id="endTask" title="Locks his answers and shows him the key">End task</button>';
-    tools += '<button type="button" class="btn" id="focus">Focus here</button>';
     if (st.transcriptPart) tools += '<label class="sw"><input type="checkbox" id="trOn"' + (T.tr[st.id] ? ' checked' : '') + '> Transcript</label>';
     if (st.type === 'video') {
       tools += '<button type="button" class="btn" id="vRestart" title="Back to the start of this part">Restart part</button>';
@@ -409,14 +409,23 @@
     const online = Date.now() - rAt < 9000;
     app.innerHTML = '<div class="tgrid"><aside class="tnav"><div class="navh">Stages <span>' + UNIT.stages.reduce((a, s) => a + s.min, 0) + ' min</span></div>' + nav +
       '<div class="navf"><button type="button" class="btn" id="startClock">' + (T.started ? 'Restart the clock' : 'Start the clock') + '</button><button type="button" class="btn" id="saveRes">Save his answers (file)</button><button type="button" class="btn ghost" id="wipe">Clear everything for a new run</button></div></aside>' +
-      '<main class="tmain"><div class="tools">' + tools + '<label class="sw view"><input type="checkbox" id="viewAs"' + (viewAs ? ' checked' : '') + '> Student view</label></div>' +
+      (notesOpen ? '<aside class="tnotes" id="tnotes"><div class="nh"><b>Teacher notes</b><span>Visible only to you</span><button type="button" id="notesX" title="Close the notes">\u2715</button></div><p>' + esc(st.notes || '') + '</p>' + (st.type === 'wordwall' ? '<table class="pairs">' + st.pairs.map(p => '<tr><td><b>' + esc(p[0]) + '</b></td><td>' + esc(p[1]) + '</td></tr>').join('') + '</table>' : '') + '</aside>' : '') +
+      '<main class="tmain">' +
       '<p class="stuline" id="stu"></p>' + (st.type === 'wordwall' ? '<div class="wwctl">' + wwTeacherHtml(st) + '</div>' : '') +
-      '<details class="tnotes" id="tnotes"' + (notesOpen ? ' open' : '') + '><summary>Teacher notes</summary><p>' + esc(st.notes || '') + '</p>' + (st.type === 'wordwall' ? '<table class="pairs">' + st.pairs.map(p => '<tr><td><b>' + esc(p[0]) + '</b></td><td>' + esc(p[1]) + '</td></tr>').join('') + '</table>' : '') + '</details>' +
       (viewAs
         ? '<div class="asStudent"><p class="asl">This is exactly what the student sees now' + (sSt ? '' : ' (no stage opened yet)') + '</p>' + (sSt ? stageHtml(sSt, 'preview') : '<div class="gate"><h1>' + esc(UNIT.title) + '</h1><p class="sub">' + (R.joined ? 'You are in. Your teacher will open the first task.' : 'Join the Unit') + '</p></div>') + '</div>'
         : stageHtml(st, 'teacher')) +
       '</main></div>';
-    $('#tnotes').ontoggle = e => { notesOpen = e.target.open; };
+    let tt = $('#topTools'); if (!tt) { tt = document.createElement('span'); tt.id = 'topTools'; tt.className = 'toptools'; $('.top').insertBefore(tt, $('.ctl')); }
+    tt.innerHTML = topTools;
+    let bb = $('#bbar'); if (!bb) { bb = document.createElement('footer'); bb.id = 'bbar'; bb.className = 'bbar'; document.body.appendChild(bb); }
+    bb.innerHTML = '<div class="bl">' + tools + '</div><div class="bc"><button type="button" class="btn" id="stBack"' + (idx ? '' : ' disabled') + '>\u2039 Back</button><span class="cnt">' + (idx + 1) + ' / ' + UNIT.stages.length + '</span><button type="button" class="btn" id="stNext"' + (idx < UNIT.stages.length - 1 ? '' : ' disabled') + '>Next \u203A</button></div>' +
+      '<div class="br"><label class="sw view"><input type="checkbox" id="viewAs"' + (viewAs ? ' checked' : '') + '> Student view</label><button type="button" class="btn" id="fs">\u26F6 Full screen</button></div>';
+    $('#notesBtn').onclick = () => { notesOpen = !notesOpen; paint(); };
+    const nx = $('#notesX'); if (nx) nx.onclick = () => { notesOpen = false; paint(); };
+    $('#stBack').onclick = () => { if (idx) { viewId = UNIT.stages[idx - 1].id; paint(); } };
+    $('#stNext').onclick = () => { if (idx < UNIT.stages.length - 1) { viewId = UNIT.stages[idx + 1].id; paint(); } };
+    $('#fs').onclick = () => { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen().catch(() => { }); };
     showVideo(st.type === 'video' && !viewAs);
     // wiring
     $$('[data-go]').forEach(b => b.onclick = () => { viewId = b.dataset.go; paint(); });
