@@ -229,6 +229,7 @@
     $$('.opts.pop', root).forEach(o => { const all = !!keys; o.classList.toggle('all', all); if (all) $$('.optrow.open', o).forEach(r => r.classList.remove('open')); });
     const optsOn = !!((ROLE === 'teacher' ? T.opts : G.opts) || {})[st.id];
     root.classList.toggle('withopts', optsOn);
+    if (st.instrOpts) { const ins = $('.instr', root); if (ins) ins.textContent = optsOn ? st.instrOpts : st.instr; }
     $$('[data-pick]', root).forEach(b => { b.classList.toggle('sel', ans[b.dataset.pick] === b.dataset.w); b.disabled = !!locked; });
     if (optsOn && mode === 'student') $$('input[data-f]', root).forEach(el => { el.readOnly = true; });
     $$('[data-kw]', root).forEach(k => { const v = keys && keys[k.dataset.kw], L = v && (Array.isArray(v) ? v[0] : v), w = L && st.options && st.options[k.dataset.kw] && st.options[k.dataset.kw]['ABCD'.indexOf(L)]; k.textContent = w ? L + ' ' + w : ''; });
