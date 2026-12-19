@@ -104,7 +104,7 @@ body.teacher #app{padding-bottom:120px}
 @media(max-width:760px){.tgrid{flex-direction:column}.tnav,aside.tnotes{width:100%;position:static}}
 
 /* function bar as a side rail (right by default, left on choice); always in view, never scrolls away */
-@media(min-width:761px){
+@media(min-width:560px){
 body.teacher{padding-right:190px}body.teacher.railL{padding-right:0;padding-left:190px}
 body.teacher #app{padding-bottom:60px}
 .bbar{top:0;bottom:0;left:auto;right:0;width:190px;border-top:0;border-left:3px solid var(--teal);flex-direction:column;flex-wrap:nowrap;justify-content:flex-start;align-items:stretch;gap:18px;padding:14px 12px;overflow-y:auto}
@@ -112,3 +112,4 @@ body.railL .bbar{right:auto;left:0;border-left:0;border-right:3px solid var(--te
 .bbar>div{flex-direction:column;align-items:stretch;flex-wrap:nowrap}.bbar>div.bc{flex-direction:row;flex-wrap:wrap;justify-content:space-between}.bbar .bc .btn{padding:5px 6px;flex:1;white-space:nowrap}.bbar .cnt{min-width:0;flex-basis:100%;order:-1}
 .bbar .btn,.bbar .sw{justify-content:center;text-align:center;font-size:14px}.bbar .sw{justify-content:flex-start}.bbar .br{margin-top:auto}
 }
+html{background:var(--page);min-height:100%}html:fullscreen{overflow:auto}html::backdrop{background:var(--page)}
