@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<title>Unit · teacher</title>
+<link rel="icon" href="goodman-icon-web.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="teacher">
+<header class="top">
+  <img src="goodman-logo-web.png" alt="Goodman English" class="logo">
+  <span class="unit">Unit · <b id="unitName"></b></span>
+  <span class="who">Teacher view</span><span class="clock" id="clock" title="Time since you sent the student to the first stage">0:00</span>
+  <span class="net" id="net">Connecting …</span>
+</header>
+<div id="videoHost"></div>
+<div id="app"><div class="gate"><p>Loading …</p></div></div>
+<noscript><p style="padding:20px">This page needs JavaScript.</p></noscript>
+<script>window.ROLE="teacher";</script>
+<script src="mqtt.min.js"></script>
+<script src="data-teacher.enc.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
