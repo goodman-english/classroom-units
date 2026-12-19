@@ -21,7 +21,7 @@ h3{font-size:16px;margin:18px 0 6px;color:var(--tealD)}h4{margin:0 0 6px;color:v
 body.student #app{max-width:1060px}body.teacher #app{max-width:none}
 #app{zoom:var(--z,1)}
 .menu{font:700 14px Montserrat,system-ui;border:2px solid var(--teal);background:var(--teal);color:#fff;border-radius:8px;min-height:36px;padding:2px 12px;cursor:pointer}body.nonav .menu{background:#fff;color:var(--teal)}body.nonav .tnav{display:none}body.nonav .tgrid{grid-template-columns:minmax(0,1fr)}
-.ctl{display:inline-flex;gap:6px}.ctl button{font:700 14px Montserrat,system-ui;border:2px solid var(--teal);background:#fff;color:var(--teal);border-radius:8px;min-height:36px;padding:2px 10px;cursor:pointer}body.student #fs{display:none}
+.ctl{display:inline-flex;gap:6px}.ctl button{font:700 14px Montserrat,system-ui;border:2px solid var(--teal);background:#fff;color:var(--teal);border-radius:8px;min-height:36px;padding:2px 10px;cursor:pointer}
 .gate{max-width:640px;margin:8vh auto;text-align:center;background:#fff;border:1px solid var(--line);border-radius:16px;padding:clamp(24px,5vw,48px)}
 .mascot{width:120px;height:auto}.sub{color:var(--muted);font-size:20px;margin:.2em 0 1em}.small{font-size:15px;color:var(--muted)}
 .kick{font-weight:700;font-size:13px;letter-spacing:.04em;text-transform:uppercase;color:var(--teal);margin:0 0 4px}
@@ -97,19 +97,19 @@ body.flash .stage{animation:fl 1.4s ease-out}@keyframes fl{0%,60%{box-shadow:0 0
 .tgrid{display:flex;gap:20px;align-items:flex-start}.tnav{flex:none;width:250px}.tmain{flex:1}
 aside.tnotes{flex:none;width:360px;position:sticky;top:10px;max-height:calc(100vh - 190px);overflow:auto;padding:0 16px 12px;margin:0}
 .nh{display:flex;gap:10px;align-items:baseline;padding:10px 0 6px;font-family:Montserrat,system-ui;color:var(--tealD)}.nh span{flex:1;font-size:12px;color:var(--muted)}.nh button{border:0;background:none;font-size:18px;cursor:pointer;color:var(--tealD)}
-body.teacher #app{padding-bottom:120px}
+
 .toptools{display:inline-flex;gap:8px}.toptools .btn{min-height:38px;padding:4px 14px}
 .bbar{position:fixed;left:0;right:0;bottom:0;z-index:20;background:#fff;border-top:3px solid var(--teal);display:flex;gap:8px 16px;align-items:center;justify-content:space-between;flex-wrap:wrap;padding:8px max(3vw,14px)}
 .bbar>div{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.bbar .btn,.bbar .sw{min-height:40px;padding:5px 14px}.bbar .btn:disabled{opacity:.4;cursor:default}.bbar .cnt{font:800 15px Montserrat,system-ui;color:var(--tealD);min-width:4em;text-align:center}.bbar .sw.view{margin-left:0}
 @media(max-width:760px){.tgrid{flex-direction:column}.tnav,aside.tnotes{width:100%;position:static}}
 
-/* function bar as a side rail (right by default, left on choice); always in view, never scrolls away */
-@media(min-width:560px){
-body.teacher{padding-right:190px}body.teacher.railL{padding-right:0;padding-left:190px}
-body.teacher #app{padding-bottom:60px}
-.bbar{top:0;bottom:0;left:auto;right:0;width:190px;border-top:0;border-left:3px solid var(--teal);flex-direction:column;flex-wrap:nowrap;justify-content:flex-start;align-items:stretch;gap:18px;padding:14px 12px;overflow-y:auto}
-body.railL .bbar{right:auto;left:0;border-left:0;border-right:3px solid var(--teal)}
-.bbar>div{flex-direction:column;align-items:stretch;flex-wrap:nowrap}.bbar>div.bc{flex-direction:row;flex-wrap:wrap;justify-content:space-between}.bbar .bc .btn{padding:5px 6px;flex:1;white-space:nowrap}.bbar .cnt{min-width:0;flex-basis:100%;order:-1}
-.bbar .btn,.bbar .sw{justify-content:center;text-align:center;font-size:14px}.bbar .sw{justify-content:flex-start}.bbar .br{margin-top:auto}
-}
 html{background:var(--page);min-height:100%}html:fullscreen{overflow:auto}html::backdrop{background:var(--page)}
+.bbar{display:none}
+.toptools{display:inline-flex;gap:6px;align-items:center;flex-wrap:wrap}
+.top .toptools .btn,.top .toptools .sw{min-height:32px;padding:2px 10px;font-size:13px;border-width:2px}.top .toptools .sw{border-width:1px;gap:5px}.top .toptools .sw input{width:16px;height:16px}
+.pg{display:inline-flex;align-items:center;gap:4px}.pg .btn{padding:2px 9px!important;font-size:17px!important}.pg .cnt{font:800 13px Montserrat,system-ui;color:var(--tealD);min-width:3.6em;text-align:center}.pg .btn:disabled{opacity:.4;cursor:default}
+.top .toptools .sw.view{margin-left:0}
+body.teacher .top{gap:6px 10px}body.teacher .logo{height:28px}
+.ctl .ico{display:inline-grid;place-items:center;padding:2px 8px}
+body{min-height:100vh}html:fullscreen{width:100%;height:100%;background:var(--page)}html:fullscreen body{min-height:100vh;background:var(--page)}
+body.student #fs{display:none}

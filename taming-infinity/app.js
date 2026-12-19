@@ -367,7 +367,11 @@
     const apply = () => { document.documentElement.style.setProperty('--z', z); localStorage.setItem('gcu:zoom:' + ROLE, z); };
     apply();
     const box = document.createElement('span'); box.className = 'ctl';
-    box.innerHTML = '<button type="button" data-z="-1" title="Smaller text">A\u2212</button><button type="button" data-z="1" title="Bigger text">A+</button>';
+    box.innerHTML = '<button type="button" data-z="-1" title="Smaller text">A\u2212</button><button type="button" data-z="1" title="Bigger text">A+</button><button type="button" id="fs" class="ico" title="Full screen" aria-label="Full screen"></button>';
+    const FS_IN = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>';
+    const FS_OUT = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></svg>';
+    const fsPaint = () => { const b = $('#fs', box), on = !!document.fullscreenElement; b.innerHTML = on ? FS_OUT : FS_IN; b.title = on ? 'Leave full screen' : 'Full screen'; b.setAttribute('aria-label', b.title); };
+    setTimeout(fsPaint); document.addEventListener('fullscreenchange', fsPaint);
     top.insertBefore(box, net);
     if (ROLE === 'teacher') {
       const mb = document.createElement('button'); mb.type = 'button'; mb.className = 'menu'; mb.title = 'Hide or show the list of stages'; mb.textContent = '\u2630 Stages';
@@ -377,6 +381,7 @@
     }
     box.onclick = e => {
       const b = e.target.closest('button'); if (!b) return;
+      if (b.id === 'fs') { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen().catch(() => { }); return; }
       if (b.dataset.z) { z = Math.max(.8, Math.min(2.2, Math.round((z + .1 * b.dataset.z) * 10) / 10)); apply(); }
     };
     let lock = null;
@@ -417,17 +422,12 @@
         : stageHtml(st, 'teacher')) +
       '</main></div>';
     let tt = $('#topTools'); if (!tt) { tt = document.createElement('span'); tt.id = 'topTools'; tt.className = 'toptools'; $('.top').insertBefore(tt, $('.ctl')); }
-    tt.innerHTML = topTools;
-    let bb = $('#bbar'); if (!bb) { bb = document.createElement('footer'); bb.id = 'bbar'; bb.className = 'bbar'; document.body.appendChild(bb); }
-    bb.innerHTML = '<div class="bl">' + tools + '</div><div class="bc"><button type="button" class="btn" id="stBack"' + (idx ? '' : ' disabled') + '>\u2039 Back</button><span class="cnt">' + (idx + 1) + ' / ' + UNIT.stages.length + '</span><button type="button" class="btn" id="stNext"' + (idx < UNIT.stages.length - 1 ? '' : ' disabled') + '>Next \u203A</button></div>' +
-      '<div class="br"><label class="sw view"><input type="checkbox" id="viewAs"' + (viewAs ? ' checked' : '') + '> Student view</label><button type="button" class="btn" id="fs">\u26F6 Full screen</button><button type="button" class="btn ghost" id="railSide" title="Move this button bar to the other side of the screen">\u21C4 Move bar</button></div>';
-    document.body.classList.toggle('railL', !!localStorage.getItem('gcu:railL'));
-    $('#railSide').onclick = () => { const l = !document.body.classList.contains('railL'); document.body.classList.toggle('railL', l); localStorage.setItem('gcu:railL', l ? 1 : ''); };
+    tt.innerHTML = '<span class="pg"><button type="button" class="btn" id="stBack" title="Previous stage"' + (idx ? '' : ' disabled') + '>\u2039</button><b class="cnt">' + (idx + 1) + ' / ' + UNIT.stages.length + '</b><button type="button" class="btn" id="stNext" title="Next stage"' + (idx < UNIT.stages.length - 1 ? '' : ' disabled') + '>\u203A</button></span>' +
+      tools.replace('>Teacher notes<', '>Notes<') + '<label class="sw view"><input type="checkbox" id="viewAs"' + (viewAs ? ' checked' : '') + '> Student view</label>' + topTools;
     $('#notesBtn').onclick = () => { notesOpen = !notesOpen; paint(); };
     const nx = $('#notesX'); if (nx) nx.onclick = () => { notesOpen = false; paint(); };
     $('#stBack').onclick = () => { if (idx) { viewId = UNIT.stages[idx - 1].id; paint(); } };
     $('#stNext').onclick = () => { if (idx < UNIT.stages.length - 1) { viewId = UNIT.stages[idx + 1].id; paint(); } };
-    $('#fs').onclick = () => { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen().catch(() => { }); };
     showVideo(st.type === 'video' && !viewAs);
     // wiring
     $$('[data-go]').forEach(b => b.onclick = () => { viewId = b.dataset.go; paint(); });
