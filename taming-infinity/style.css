@@ -128,3 +128,7 @@ body.teacher:not(.nonav) .tnav{margin-top:calc(-1*var(--vh,0px)/var(--z,1))}
 .opts.pop:not(.all) .optrow.open{display:flex;position:absolute;left:0;right:0;z-index:30;background:#fff;border:2px solid var(--teal);border-radius:10px;padding:10px;box-shadow:0 8px 24px rgba(0,0,0,.18)}
 body.student .pick{cursor:pointer}body.student .pick:after{content:" \25BE";color:var(--teal);font-weight:400}
 .ctl .zp{font:700 12px Montserrat,system-ui;color:var(--tealD);min-width:3.2em;text-align:center;display:inline-block}
+
+/* header decluttered (19 Dec, after the lesson): no static "Teacher view" pill; key word beside each cloze gap */
+body.teacher .top .who{display:none}
+.g .key{margin-left:2px}

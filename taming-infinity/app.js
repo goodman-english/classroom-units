@@ -178,7 +178,7 @@
     }
     if (st.type === 'gaps' && st.layout === 'text') h += '<p class="txt">' + textWithGaps(st.text, mode, n => gapHtml(n, mode)) + '</p>';
     if (st.type === 'mcq') {
-      h += '<p class="txt">' + textWithGaps(st.text, mode, n => '<span class="g"><b class="n">' + n + '</b><span class="pick" data-show="' + n + '">&nbsp;</span></span>') + '</p>' + (mode === 'student' ? '<p class="pophint">Click a gap to see its four options.</p>' : '') + '<div class="opts' + (mode === 'student' ? ' pop' : '') + '">';
+      h += '<p class="txt">' + textWithGaps(st.text, mode, n => '<span class="g"><b class="n">' + n + '</b><span class="pick" data-show="' + n + '">&nbsp;</span>' + (n === '0' ? '' : '<span class="key" data-kw="' + n + '"></span>') + '</span>') + '</p>' + (mode === 'student' ? '<p class="pophint">Click a gap to see its four options.</p>' : '') + '<div class="opts' + (mode === 'student' ? ' pop' : '') + '">';
       for (const [n, opts] of Object.entries(st.options)) {
         h += '<div class="optrow' + (n === '0' ? ' exline' : '') + '" data-row="' + n + '"><b class="n">' + n + '</b>' + opts.map((o, i) => {
           const L = 'ABCD'[i];
@@ -225,6 +225,7 @@
     });
     $$('[data-show]', root).forEach(sp => { const b = $('button[data-f="' + sp.dataset.show + '"].sel', root); sp.textContent = b ? b.dataset.w : '\u00a0'; const mk = marks ? marks.f[sp.dataset.show] : undefined; sp.classList.toggle('ok', mk > 0); sp.classList.toggle('no', mk === 0); });
     $$('.opts.pop', root).forEach(o => { const all = !!keys; o.classList.toggle('all', all); if (all) $$('.optrow.open', o).forEach(r => r.classList.remove('open')); });
+    $$('[data-kw]', root).forEach(k => { const v = keys && keys[k.dataset.kw], L = v && (Array.isArray(v) ? v[0] : v), w = L && st.options && st.options[k.dataset.kw] && st.options[k.dataset.kw]['ABCD'.indexOf(L)]; k.textContent = w ? L + ' ' + w : ''; });
     $$('[data-k]', root).forEach(k => { const v = keys && keys[k.dataset.k]; k.textContent = v ? (Array.isArray(v) ? v.join(' / ') : v) : ''; });
     $$('[data-adj]', root).forEach(a => { $('b', a).textContent = marks ? marks.f[a.dataset.adj] + '/' + (st.marksEach || 1) : '–'; });
     const wc = $('[data-wc]', root); if (wc) wc.textContent = (String(ans.w || '').trim().match(/\S+/g) || []).length;
@@ -410,7 +411,7 @@
     }
     const hasFields = ['lead', 'gaps', 'mcq', 'kwt', 'claims', 'writing'].includes(st.type);
     const idx = UNIT.stages.indexOf(st);
-    const topTools = '<button type="button" class="btn ' + (T.stage === st.id ? '' : 'pri') + '" id="sendHere">' + (T.stage === st.id ? 'Student is here' : 'Send student here') + '</button><button type="button" class="btn co" id="focus" title="Brings the student back to this stage and flashes it on his screen">Focus here</button>';
+    const topTools = '<button type="button" class="btn ' + (T.stage === st.id ? '' : 'pri') + '" id="sendHere" title="' + (T.stage === st.id ? 'The student is on this stage. Click to flash his screen and take him to the top of it.' : 'Opens this stage on the student\'s screen') + '">' + (T.stage === st.id ? 'Student is here' : 'Send student here') + '</button>';
     let tools = '<button type="button" class="btn' + (notesOpen ? ' pri' : '') + '" id="notesBtn">Teacher notes</button>';
     if (hasFields && st.keys) tools += T.ended[st.id] ? '<button type="button" class="btn" id="resume">Resume task</button>' : '<button type="button" class="btn co" id="endTask" title="Locks his answers and shows him the key">End task</button>';
     if (st.transcriptPart) tools += '<label class="sw"><input type="checkbox" id="trOn"' + (T.tr[st.id] ? ' checked' : '') + '> Transcript</label>';
@@ -439,10 +440,9 @@
     showVideo(st.type === 'video' && !viewAs);
     // wiring
     $$('[data-go]').forEach(b => b.onclick = () => { viewId = b.dataset.go; paint(); });
-    $('#sendHere').onclick = () => { T.stage = st.id; if (!T.started) T.started = Date.now(); commit(); };
+    $('#sendHere').onclick = () => { if (T.stage === st.id) T.focus = Date.now(); T.stage = st.id; if (!T.started) T.started = Date.now(); commit(); };
     const e1 = $('#endTask'); if (e1) e1.onclick = () => { T.ended[st.id] = true; commit(); };
     const e2 = $('#resume'); if (e2) e2.onclick = () => { delete T.ended[st.id]; T.reopen[st.id] = (T.reopen[st.id] || 0) + 1; commit(); };
-    $('#focus').onclick = () => { T.stage = st.id; T.focus = Date.now(); commit(); };
     const tr = $('#trOn'); if (tr) tr.onchange = () => { T.tr[st.id] = tr.checked; commit(); };
     const vf = $('#vFull'); if (vf) vf.onchange = () => { T.video.full = vf.checked; commit(); };
     const vfr = $('#vFree'); if (vfr) vfr.onchange = () => { T.video.free = vfr.checked; commit(); };
