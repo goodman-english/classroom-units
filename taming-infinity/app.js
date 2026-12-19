@@ -178,9 +178,9 @@
     }
     if (st.type === 'gaps' && st.layout === 'text') h += '<p class="txt">' + textWithGaps(st.text, mode, n => gapHtml(n, mode)) + '</p>';
     if (st.type === 'mcq') {
-      h += '<p class="txt">' + textWithGaps(st.text, mode, n => '<span class="g"><b class="n">' + n + '</b><span class="pick" data-show="' + n + '">&nbsp;</span></span>') + '</p><div class="opts">';
+      h += '<p class="txt">' + textWithGaps(st.text, mode, n => '<span class="g"><b class="n">' + n + '</b><span class="pick" data-show="' + n + '">&nbsp;</span></span>') + '</p>' + (mode === 'student' ? '<p class="pophint">Click a gap to see its four options.</p>' : '') + '<div class="opts' + (mode === 'student' ? ' pop' : '') + '">';
       for (const [n, opts] of Object.entries(st.options)) {
-        h += '<div class="optrow' + (n === '0' ? ' exline' : '') + '"><b class="n">' + n + '</b>' + opts.map((o, i) => {
+        h += '<div class="optrow' + (n === '0' ? ' exline' : '') + '" data-row="' + n + '"><b class="n">' + n + '</b>' + opts.map((o, i) => {
           const L = 'ABCD'[i];
           return '<button type="button" class="opt' + (n === '0' && i === 0 ? ' sel' : '') + '"' + (n === '0' ? ' disabled' : ' data-f="' + n + '" data-v="' + L + '" data-w="' + esc(o) + '"') + '><i>' + L + '</i> ' + esc(o) + '</button>';
         }).join('') + '</div>';
@@ -224,6 +224,7 @@
       b.classList.toggle('right', !!keys && keys[f] === b.dataset.v);
     });
     $$('[data-show]', root).forEach(sp => { const b = $('button[data-f="' + sp.dataset.show + '"].sel', root); sp.textContent = b ? b.dataset.w : '\u00a0'; const mk = marks ? marks.f[sp.dataset.show] : undefined; sp.classList.toggle('ok', mk > 0); sp.classList.toggle('no', mk === 0); });
+    $$('.opts.pop', root).forEach(o => { const all = !!keys; o.classList.toggle('all', all); if (all) $$('.optrow.open', o).forEach(r => r.classList.remove('open')); });
     $$('[data-k]', root).forEach(k => { const v = keys && keys[k.dataset.k]; k.textContent = v ? (Array.isArray(v) ? v.join(' / ') : v) : ''; });
     $$('[data-adj]', root).forEach(a => { $('b', a).textContent = marks ? marks.f[a.dataset.adj] + '/' + (st.marksEach || 1) : '–'; });
     const wc = $('[data-wc]', root); if (wc) wc.textContent = (String(ans.w || '').trim().match(/\S+/g) || []).length;
@@ -326,7 +327,14 @@
         (S.ans[st.id] = S.ans[st.id] || {})[f] = e.target.value; save('S', S); push(60); fillAll();
       });
       stage.addEventListener('click', e => {
+        const pk = e.target.closest('.pick[data-show]'), pop = $('.opts.pop', stage);
+        if (pop && !pop.classList.contains('all')) {
+          const was = $('.optrow.open', pop), row = pk && $('.optrow[data-row="' + pk.dataset.show + '"]', pop);
+          if (was && !e.target.closest('.optrow.open')) was.classList.remove('open');
+          if (row && row !== was && pk.dataset.show !== '0') { const sr = stage.getBoundingClientRect(), pr = pk.getBoundingClientRect(), zz = stage.offsetWidth ? sr.width / stage.offsetWidth : 1; row.style.top = ((pr.bottom - sr.top) / zz + 6) + 'px'; row.classList.add('open'); return; }
+        }
         const b = e.target.closest('button[data-f]'); if (!b || b.disabled) return;
+        const op = b.closest('.optrow.open'); if (op) setTimeout(() => op.classList.remove('open'), 250);
         const a = (S.ans[st.id] = S.ans[st.id] || {}); a[b.dataset.f] = a[b.dataset.f] === b.dataset.v ? '' : b.dataset.v; save('S', S); push(0); fillAll();
       });
     }
@@ -334,11 +342,11 @@
     let fh = '';
     if (ended) fh = '<span class="tag end">Task ended · answers shown</span>';
     else if (['lead', 'claims', 'writing'].includes(st.type)) fh = sub
-      ? '<span class="tag done">\u2713 Submitted</span><button type="button" class="btn" id="unsub">Change my answer</button>'
-      : '<button type="button" class="btn pri" id="submit">Submit</button>';
+      ? '<span class="tag done">\u2713 Sent</span><button type="button" class="btn" id="unsub">Change my answer</button>'
+      : '<button type="button" class="btn pri" id="submit">Send</button>';
     else if (st.keysless || !['gaps', 'mcq', 'kwt'].includes(st.type)) fh = '';
-    else if (sub) fh = '<span class="tag">Submitted</span>';
-    else fh = '<button type="button" class="btn pri" id="submit">Submit</button>';
+    else if (sub) fh = '<span class="tag">\u2713 Sent</span>';
+    else fh = '<button type="button" class="btn pri" id="submit">Send</button>';
     if (m && (sub || ended)) fh += '<span class="score">Score: ' + m.got + ' / ' + m.max + '</span>';
     foot.innerHTML = fh;
     const sb = $('#submit', foot); if (sb) sb.onclick = () => { S.sub[st.id] = true; save('S', S); push(0); paint(); };
@@ -364,15 +372,15 @@
   (function chrome() {
     const top = $('.top'), net = $('#net'); if (!top) return;
     let z = +localStorage.getItem('gcu:zoom:' + ROLE) || (ROLE === 'teacher' ? 1.3 : 1);
-    const apply = () => { document.documentElement.style.setProperty('--z', z); localStorage.setItem('gcu:zoom:' + ROLE, z); };
+    const apply = () => { document.documentElement.style.setProperty('--z', z); localStorage.setItem('gcu:zoom:' + ROLE, z); const zp = $('.zp'); if (zp) zp.textContent = Math.round(z * 100) + '%'; };
     apply();
     const box = document.createElement('span'); box.className = 'ctl';
-    box.innerHTML = '<button type="button" data-z="-1" title="Smaller text">A\u2212</button><button type="button" data-z="1" title="Bigger text">A+</button><button type="button" id="fs" class="ico" title="Full screen" aria-label="Full screen"></button>';
+    box.innerHTML = '<button type="button" data-z="-1" title="Smaller text">A\u2212</button><b class="zp" title="Text size"></b><button type="button" data-z="1" title="Bigger text">A+</button><button type="button" id="fs" class="ico" title="Full screen" aria-label="Full screen"></button>';
     const FS_IN = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>';
     const FS_OUT = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></svg>';
     const fsPaint = () => { const b = $('#fs', box), on = !!document.fullscreenElement; b.innerHTML = on ? FS_OUT : FS_IN; b.title = on ? 'Leave full screen' : 'Full screen'; b.setAttribute('aria-label', b.title); };
     setTimeout(fsPaint); document.addEventListener('fullscreenchange', fsPaint);
-    top.insertBefore(box, net);
+    top.insertBefore(box, net); apply();
     if (ROLE === 'teacher') {
       const mb = document.createElement('button'); mb.type = 'button'; mb.className = 'menu'; mb.title = 'Hide or show the list of stages'; mb.textContent = '\u2630 Stages';
       top.insertBefore(mb, top.firstChild);
@@ -413,7 +421,7 @@
     }
     const online = Date.now() - rAt < 9000;
     app.innerHTML = '<div class="tgrid"><aside class="tnav"><div class="navh">Stages <span>' + UNIT.stages.reduce((a, s) => a + s.min, 0) + ' min</span></div>' + nav +
-      '<div class="navf"><button type="button" class="btn" id="startClock">' + (T.started ? 'Restart the clock' : 'Start the clock') + '</button><button type="button" class="btn" id="saveRes">Save his answers (file)</button><button type="button" class="btn ghost" id="wipe">Clear everything for a new run</button></div></aside>' +
+      '<div class="navf"><button type="button" class="btn" id="startClock">' + (T.started ? 'Restart the clock' : 'Start the clock') + '</button><button type="button" class="btn" id="saveRes">Save his answers (file)</button><button type="button" class="btn ghost" id="wipe" title="Clears the stages, the marks and the answers on this computer">Clear all answers</button></div></aside>' +
       (notesOpen ? '<aside class="tnotes" id="tnotes"><div class="nh"><b>Teacher notes</b><span>Visible only to you</span><button type="button" id="notesX" title="Close the notes">\u2715</button></div><p>' + esc(st.notes || '') + '</p>' + (st.type === 'wordwall' ? '<table class="pairs">' + st.pairs.map(p => '<tr><td><b>' + esc(p[0]) + '</b></td><td>' + esc(p[1]) + '</td></tr>').join('') + '</table>' : '') + '</aside>' : '') +
       '<main class="tmain">' +
       '<p class="stuline" id="stu"></p>' + (st.type === 'wordwall' ? '<div class="wwctl">' + wwTeacherHtml(st) + '</div>' : '') +
@@ -523,4 +531,11 @@
   $('#unitName').textContent = UNIT.title;
   if (S.joined && ROLE === 'student') ytLoad();
   paint(); netStart();
+})();
+
+/* teacher: tell the stylesheet how tall the video box is, so the stages list can sit beside it */
+(function () {
+  if (window.ROLE !== 'teacher' || !window.ResizeObserver) return;
+  const vh = document.getElementById('videoHost'); if (!vh) return;
+  new ResizeObserver(() => document.documentElement.style.setProperty('--vh', vh.offsetHeight + 'px')).observe(vh);
 })();
