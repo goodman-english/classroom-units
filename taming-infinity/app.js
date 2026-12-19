@@ -146,7 +146,7 @@
     }
   }
   const sig = () => ROLE === 'student'
-    ? JSON.stringify([G.stage, G.ended, G.keys, G.marks, Object.keys(G.tr), G.ww, S.joined, S.sub, (G.video || {}).free, (G.video || {}).part])
+    ? JSON.stringify([G.stage, G.ended, G.keys, G.marks, Object.keys(G.tr), G.ww, S.joined, S.sub, (G.video || {}).free, (G.video || {}).part, (G.video || {}).own])
     : '';
 
   /* ---------- pictures (drawn here, so nothing has to be downloaded) ---------- */
@@ -277,7 +277,7 @@
     } else {
       const v = G.video || {}, st = stageById(G.stage);
       const shield = $('.vshield', dock); shield.hidden = !!v.free;
-      if (!st || st.type !== 'video') { if (ps() === 1) player.pauseVideo(); return; }
+      if (!st || st.type !== 'video' || !v.own) { if (ps() === 1) player.pauseVideo(); return; }
       if (v.free) { $('.vbar', dock).textContent = 'You control the video.'; return; }
       if (v.part !== st.part) return;
       const segs = segsOf(st.part);
@@ -300,6 +300,7 @@
   function blockedCheck() { clearTimeout(blockT); blockT = setTimeout(() => { if ((G.video || {}).playing && ps() !== 1 && ps() !== 3) { blocked = true; push(); } else if (blocked) { blocked = false; push(); } }, 2500); }
   setInterval(() => videoTick(false), 300);
   function studentVideoLine() {
+    if (!T.video.own) return 'Share this tab with sound in the call: the student watches your screen';
     if (!R.vid) return 'Student video: not loaded yet';
     if (R.vid.blocked) return 'Student video: waiting for the student to tap';
     return 'Student video: ' + ({ 1: 'playing', 2: 'paused', 3: 'loading', 0: 'ended', 5: 'ready', '-1': 'ready' }[R.vid.s] || 'ready') + ' · ' + mmss(R.vid.t);
@@ -341,12 +342,14 @@
         const a = (S.ans[st.id] = S.ans[st.id] || {}); a[b.dataset.f] = a[b.dataset.f] === b.dataset.v ? '' : b.dataset.v; save('S', S); push(0); fillAll();
       });
     }
+    if (st.type === 'video') showVideo(!!(G.video || {}).own);
     const stage = $('.stage', app), ended = !!G.ended[st.id], sub = !!S.sub[st.id], foot = $('[data-foot]', stage), m = G.marks[st.id];
     let fh = '';
     if (ended) fh = '<span class="tag end">Task ended · answers shown</span>';
     else if (['lead', 'claims', 'writing'].includes(st.type)) fh = sub
       ? '<span class="tag done">\u2713 Sent</span><button type="button" class="btn" id="unsub">Change my answer</button>'
       : '<button type="button" class="btn pri" id="submit">Send</button>';
+    else if (st.type === 'video') fh = (G.video || {}).own ? '' : '<span class="tag">Your teacher is playing the video. Watch it in the call.</span>';
     else if (st.keysless || !['gaps', 'mcq', 'kwt'].includes(st.type)) fh = '';
     else if (sub) fh = '<span class="tag">\u2713 Sent</span>';
     else fh = '<button type="button" class="btn pri" id="submit">Send</button>';
@@ -420,7 +423,8 @@
     if (st.type === 'video') {
       tools += '<button type="button" class="btn" id="vRestart" title="Back to the start of this part">Restart part</button>';
       if (UNIT.video.parts[st.part].full) tools += '<label class="sw"><input type="checkbox" id="vFull"' + (T.video.full ? ' checked' : '') + '> With the algebra</label>';
-      tools += '<label class="sw"><input type="checkbox" id="vFree"' + (T.video.free ? ' checked' : '') + '> He controls video</label>';
+      tools += '<label class="sw" title="Off: you play the video and share this tab with sound in the call. On: the video also plays on the student\'s own page, in step with yours."><input type="checkbox" id="vOwn"' + (T.video.own ? ' checked' : '') + '> Student has own copy</label>';
+      if (T.video.own) tools += '<label class="sw"><input type="checkbox" id="vFree"' + (T.video.free ? ' checked' : '') + '> He controls video</label>';
     }
     const online = Date.now() - rAt < 9000;
     app.innerHTML = '<div class="tgrid"><aside class="tnav"><div class="navh">Stages <span>' + UNIT.stages.reduce((a, s) => a + s.min, 0) + ' min</span></div>' + nav +
@@ -450,6 +454,7 @@
     const tr = $('#trOn'); if (tr) tr.onchange = () => { T.tr[st.id] = tr.checked; commit(); };
     const vf = $('#vFull'); if (vf) vf.onchange = () => { T.video.full = vf.checked; commit(); };
     const vfr = $('#vFree'); if (vfr) vfr.onchange = () => { T.video.free = vfr.checked; commit(); };
+    const vow = $('#vOwn'); if (vow) vow.onchange = () => { T.video.own = vow.checked; if (!vow.checked) T.video.free = false; commit(); };
     const vr = $('#vRestart'); if (vr) vr.onclick = () => { const s0 = segsOf(st.part)[0][0]; try { player.seekTo(s0, true); player.pauseVideo(); } catch (e) { } T.video.t = s0; T.video.playing = false; commit(); };
     $('#viewAs').onchange = e => { viewAs = e.target.checked; paint(); };
     $('#startClock').onclick = () => { T.started = Date.now(); commit(); };
