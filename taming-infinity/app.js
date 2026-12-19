@@ -420,7 +420,9 @@
     tt.innerHTML = topTools;
     let bb = $('#bbar'); if (!bb) { bb = document.createElement('footer'); bb.id = 'bbar'; bb.className = 'bbar'; document.body.appendChild(bb); }
     bb.innerHTML = '<div class="bl">' + tools + '</div><div class="bc"><button type="button" class="btn" id="stBack"' + (idx ? '' : ' disabled') + '>\u2039 Back</button><span class="cnt">' + (idx + 1) + ' / ' + UNIT.stages.length + '</span><button type="button" class="btn" id="stNext"' + (idx < UNIT.stages.length - 1 ? '' : ' disabled') + '>Next \u203A</button></div>' +
-      '<div class="br"><label class="sw view"><input type="checkbox" id="viewAs"' + (viewAs ? ' checked' : '') + '> Student view</label><button type="button" class="btn" id="fs">\u26F6 Full screen</button></div>';
+      '<div class="br"><label class="sw view"><input type="checkbox" id="viewAs"' + (viewAs ? ' checked' : '') + '> Student view</label><button type="button" class="btn" id="fs">\u26F6 Full screen</button><button type="button" class="btn ghost" id="railSide" title="Move this button bar to the other side of the screen">\u21C4 Move bar</button></div>';
+    document.body.classList.toggle('railL', !!localStorage.getItem('gcu:railL'));
+    $('#railSide').onclick = () => { const l = !document.body.classList.contains('railL'); document.body.classList.toggle('railL', l); localStorage.setItem('gcu:railL', l ? 1 : ''); };
     $('#notesBtn').onclick = () => { notesOpen = !notesOpen; paint(); };
     const nx = $('#notesX'); if (nx) nx.onclick = () => { notesOpen = false; paint(); };
     $('#stBack').onclick = () => { if (idx) { viewId = UNIT.stages[idx - 1].id; paint(); } };
