@@ -85,4 +85,4 @@ body.teacher #videoHost{max-width:900px}
 .asStudent{border:3px dashed var(--coral);border-radius:18px;padding:14px}.asl{font:700 13px Montserrat,system-ui;color:var(--coral);margin:0 0 10px}
 body.flash .stage{animation:fl 1.4s ease-out}@keyframes fl{0%,60%{box-shadow:0 0 0 6px var(--coral)}100%{box-shadow:0 0 0 6px transparent}}
 @media(max-width:1180px){.tgrid{grid-template-columns:220px minmax(0,1fr)}.tnotes{grid-column:1/-1;position:static;max-height:none}}
-@media(max-width:760px){.tgrid{grid-template-columns:minmax(0,1fr)}.tnav{position:static}.sh{flex-direction:column}.art{width:100%;max-width:320px}.texts{grid-template-columns:1fr}.txt{font-size:18px}.g{white-space:normal}input[data-f]{width:8em}.unit{flex-basis:100%;order:3}.opt{min-width:calc(50% - 8px)}}
+@media(max-width:760px){.tgrid{grid-template-columns:minmax(0,1fr)}.tnav{position:static}.sh{flex-direction:column}.art{width:100%;max-width:320px}.texts{grid-template-columns:1fr}.txt{font-size:18px}.g{white-space:normal}input[data-f]{width:8em}.kwt input.wide,.lines input.mid,.lead-item input.mid{width:100%}.kwt li>div{flex:1}.unit{flex-basis:100%;order:3}.opt{min-width:calc(50% - 8px)}}

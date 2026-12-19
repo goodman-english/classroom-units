@@ -135,7 +135,7 @@
     }
   }
   const sig = () => ROLE === 'student'
-    ? JSON.stringify([G.stage, G.ended, G.keys, Object.keys(G.tr), G.ww, S.joined, S.sub, (G.video || {}).free, (G.video || {}).part])
+    ? JSON.stringify([G.stage, G.ended, G.keys, G.marks, Object.keys(G.tr), G.ww, S.joined, S.sub, (G.video || {}).free, (G.video || {}).part])
     : '';
 
   /* ---------- pictures (drawn here, so nothing has to be downloaded) ---------- */
@@ -420,8 +420,8 @@
       lines.push('');
     }
     const name = (UNIT.record || UNIT.title) + ' – Unit answers';
-    dl(name + '.json', JSON.stringify(out, null, 1), 'application/json');
-    setTimeout(() => dl(name + '.md', lines.join('\n'), 'text/markdown'), 600);
+    lines.push('## Data for the follow-up (JSON)', '', '```json', JSON.stringify(out, null, 1), '```', '');
+    dl(name + '.md', lines.join('\n'), 'text/markdown');
   }
   function dl(name, text, type) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; document.body.appendChild(a); a.click(); a.remove(); }
 
