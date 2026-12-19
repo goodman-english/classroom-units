@@ -50,6 +50,7 @@
   const T = load('T', { stage: null, ended: {}, reopen: {}, adj: {}, tr: {}, focus: 0, video: { part: null, playing: false, t: 0, full: false, free: false }, ww: 0, wwScore: '', started: 0 });
   // student's own state
   const S = load('S', { ans: {}, sub: {}, seen: {}, joined: false });
+  T.gm = T.gm || {}; T.gmHist = T.gmHist || {}; S.gm = S.gm || {};
   let R = load('R', { ans: {}, sub: {}, at: 0, view: null, vid: null, tr: [] });  // teacher: last snapshot from the student
   let G = { stage: null, ended: {}, reopen: {}, marks: {}, keys: {}, tr: {}, video: {}, focus: 0, at: 0 }; // student: last snapshot from the teacher
   let gAt = 0, rAt = R.at ? 0 : 0;       // local arrival times
@@ -113,22 +114,26 @@
       if (marked(st) && (R.sub[st.id] || T.ended[st.id])) o.marks[st.id] = mark(st);
       if (st.keys && T.ended[st.id]) { o.keys[st.id] = {}; for (const [f, acc] of Object.entries(st.keys)) o.keys[st.id][f] = acc[0]; }
     }
-    const g = (UNIT.wordwall.games || [])[T.ww]; if (g) o.ww = { url: g.url, embed: g.embed !== false };
+    o.gm = {}; let wwOn = false;
+    for (const st of UNIT.stages) if (isGame(st)) { o.gm[st.id] = gmVerdict(st, (R.gm || {})[st.id]); if (o.gm[st.id].fmt === 'ww') wwOn = true; }
+    const g = (UNIT.wordwall.games || [])[T.ww]; if (g && wwOn) o.ww = { url: g.url, embed: g.embed !== false };
     return o;
   }
   function studentSnap() {
-    return { type: 's', ans: S.ans, sub: S.sub, joined: S.joined, view: G.stage, vid: vidReport(), tr: Object.keys(G.tr) };
+    return { type: 's', ans: S.ans, sub: S.sub, gm: S.gm, joined: S.joined, view: G.stage, vid: vidReport(), tr: Object.keys(G.tr) };
   }
   let lastTrSent = 0;
   function receive(m) {
     if (ROLE === 'teacher' && m.type === 's') {
-      const hadSub = JSON.stringify(R.sub);
-      R = { ans: m.ans || {}, sub: m.sub || {}, joined: m.joined, view: m.view, vid: m.vid, tr: m.tr || [], at: Date.now() };
+      const hadSub = JSON.stringify(R.sub), hadGm = JSON.stringify(R.gm || {});
+      R = { ans: m.ans || {}, sub: m.sub || {}, gm: m.gm || {}, joined: m.joined, view: m.view, vid: m.vid, tr: m.tr || [], at: Date.now() };
       rAt = Date.now(); save('R', R);
       // transcripts travel only when switched on, and are re-sent if the student lost them
       const missing = Object.keys(T.tr).filter(k => T.tr[k] && !R.tr.includes(k));
       if (missing.length && Date.now() - lastTrSent > 3000) { lastTrSent = Date.now(); const tr = {}; missing.forEach(k => tr[k] = UNIT.transcripts[stageById(k).transcriptPart]); sendMsg({ type: 'tr', tr }); }
-      if (hadSub !== JSON.stringify(R.sub)) { push(); paint(); } else fillAll();
+      const gmMoved = hadGm !== JSON.stringify(R.gm), gmNews = gmMoved && gmRecord();
+      if (gmMoved) push(0);      // the verdict goes back at once
+      if (hadSub !== JSON.stringify(R.sub) || gmNews) { push(); paint(); } else fillAll();
       paintStatus();
     }
     if (ROLE === 'student' && m.type === 'tr') { Object.assign(G.tr, m.tr); paint(); }
@@ -137,7 +142,7 @@
       const tr = G.tr; G = m; G.tr = {}; (m.trOn || []).forEach(k => { if (tr[k]) G.tr[k] = tr[k]; });
       gAt = Date.now();
       let wiped = false;
-      if (G.wipe && G.wipe !== S.wipeSeen) { S.wipeSeen = G.wipe; S.ans = {}; S.sub = {}; S.seen = {}; save('S', S); wiped = true; const ap = $('#app'); if (ap) ap.innerHTML = ''; push(); }
+      if (G.wipe && G.wipe !== S.wipeSeen) { S.wipeSeen = G.wipe; S.ans = {}; S.sub = {}; S.seen = {}; S.gm = {}; save('S', S); wiped = true; const ap = $('#app'); if (ap) ap.innerHTML = ''; push(); }
       // "Resume task" on the teacher's side unlocks a submitted task
       for (const [id, n] of Object.entries(G.reopen || {})) if ((S.seen[id] || 0) < n) { S.seen[id] = n; S.sub[id] = false; save('S', S); push(); }
       if (G.focus && G.focus !== S.focusSeen) { S.focusSeen = G.focus; save('S', S); flash(); }
@@ -149,12 +154,113 @@
     ? JSON.stringify([G.stage, G.ended, G.keys, G.marks, Object.keys(G.tr), G.ww, S.joined, S.sub, (G.video || {}).free, (G.video || {}).part, (G.video || {}).own])
     : '';
 
-  /* ---------- pictures (drawn here, so nothing has to be downloaded) ---------- */
-  const ART = {
-    series: '<svg viewBox="0 0 320 150" role="img" aria-label="A bar cut in halves again and again"><rect x="10" y="20" width="300" height="34" rx="6" fill="#E3F0F0" stroke="#0E8388"/><rect x="10" y="20" width="150" height="34" rx="6" fill="#0E8388"/><rect x="160" y="20" width="75" height="34" fill="#3BA3A7"/><rect x="235" y="20" width="37" height="34" fill="#7CC3C6"/><rect x="272" y="20" width="19" height="34" fill="#B5DEDF"/><text x="85" y="42" text-anchor="middle" fill="#fff" font-weight="700" font-size="15">½</text><text x="197" y="42" text-anchor="middle" fill="#fff" font-weight="700" font-size="15">¼</text><text x="253" y="42" text-anchor="middle" fill="#0A5458" font-weight="700" font-size="13">⅛</text><text x="10" y="76" fill="#0A5458" font-size="13">… the pieces never go past 1</text><g fill="#FB6A5A"><rect x="10" y="126" width="14" height="10"/><rect x="30" y="116" width="14" height="20"/><rect x="50" y="106" width="14" height="30"/><rect x="70" y="96" width="14" height="40"/><rect x="90" y="86" width="14" height="50"/></g><text x="116" y="120" fill="#B42318" font-size="13">1 + 2 + 3 + 4 + … keeps growing</text></svg>',
-    casimir: '<svg viewBox="0 0 320 170" role="img" aria-label="Two metal plates with waves that fit exactly between them"><rect x="96" y="12" width="12" height="146" rx="3" fill="#0A5458"/><rect x="212" y="12" width="12" height="146" rx="3" fill="#0A5458"/><path d="M108 45 Q160 5 212 45" fill="none" stroke="#0E8388" stroke-width="3"/><path d="M108 85 Q134 55 160 85 T212 85" fill="none" stroke="#0E8388" stroke-width="3"/><path d="M108 125 Q125 100 143 125 T177 125 T212 125" fill="none" stroke="#0E8388" stroke-width="3"/><path d="M10 60 q12 -22 24 0 t24 0 t24 0" fill="none" stroke="#FB6A5A" stroke-width="2"/><path d="M8 105 q7 -16 14 0 t14 0 t14 0 t14 0 t14 0 t14 0" fill="none" stroke="#FB6A5A" stroke-width="2"/><path d="M230 60 q12 -22 24 0 t24 0 t24 0" fill="none" stroke="#FB6A5A" stroke-width="2"/><path d="M228 105 q7 -16 14 0 t14 0 t14 0 t14 0 t14 0 t14 0" fill="none" stroke="#FB6A5A" stroke-width="2"/><path d="M70 150 h20 m-7 -6 l7 6 l-7 6 M250 150 h-20 m7 -6 l-7 6 l7 6" fill="none" stroke="#1E2A2E" stroke-width="2.5"/><text x="160" y="166" text-anchor="middle" font-size="12" fill="#1E2A2E">only waves that fit · the plates are pulled together</text></svg>',
-    loop: '<svg viewBox="0 0 320 170" role="img" aria-label="A closed loop of string that vibrates"><circle cx="160" cy="80" r="52" fill="none" stroke="#D9E6E5" stroke-width="2" stroke-dasharray="4 5"/><path fill="none" stroke="#0E8388" stroke-width="3.5" d="M212 80 C214 62 206 50 197 43 C186 37 181 27 160 28 C142 27 134 37 123 43 C113 50 106 62 108 80 C106 98 113 110 123 117 C134 123 142 133 160 132 C181 133 186 123 197 117 C206 110 214 98 212 80Z" transform="rotate(8 160 80)"/><text x="160" y="76" text-anchor="middle" font-size="13" fill="#0A5458" font-weight="700">a closed</text><text x="160" y="93" text-anchor="middle" font-size="13" fill="#0A5458" font-weight="700">string</text><text x="160" y="160" text-anchor="middle" font-size="12" fill="#1E2A2E">each wave must meet itself again around the loop</text></svg>'
+  /* ---------- moving pictures: each one is drawn live on a canvas, frame by frame ---------- */
+  const TAU = Math.PI * 2;
+  function artBg(c, w, h, a, b) { const g = c.createLinearGradient(0, 0, w, h); g.addColorStop(0, a); g.addColorStop(1, b); c.globalCompositeOperation = 'source-over'; c.fillStyle = g; c.fillRect(0, 0, w, h); }
+  function artStars(c, w, h, t, nn) { for (let i = 0; i < nn; i++) { const x = (i * 97.13 % 1) * w, y = (i * 53.71 % 1) * h, tw = .35 + .65 * Math.abs(Math.sin(t * (.6 + i % 5 * .23) + i)); c.fillStyle = 'rgba(255,255,255,' + (.55 * tw).toFixed(3) + ')'; c.beginPath(); c.arc(x, y, .5 + (i % 3) * .45, 0, TAU); c.fill(); } }
+  const ANIM = {
+    // a closed string: waves run round the loop and meet themselves again; the number of waves changes every few seconds
+    loop(c, w, h, t) {
+      artBg(c, w, h, '#0A0E2A', '#24124F'); artStars(c, w, h, t, 46);
+      const cx = w / 2, cy = h / 2, R = Math.min(w * .3, h * .36), tilt = .6 + .12 * Math.sin(t * .31), rot = t * .16;
+      const per = 7, ph = t % per, nW = 3 + Math.floor(t / per) % 4, blend = Math.min(1, ph / 1.1) * Math.min(1, (per - ph) / 1.1), A = R * .2 * (.25 + .75 * blend);
+      c.save(); c.translate(cx, cy); c.rotate(.22 * Math.sin(t * .21));
+      c.setLineDash([3, 6]); c.strokeStyle = 'rgba(255,255,255,.2)'; c.lineWidth = 1; c.beginPath(); c.ellipse(0, 0, R, R * tilt, 0, 0, TAU); c.stroke(); c.setLineDash([]);
+      const P = [], M = 240;
+      for (let i = 0; i <= M; i++) { const th = i / M * TAU, r = R + A * Math.sin(nW * th - t * 3.4) + A * .3 * Math.sin((nW + 2) * th + t * 4.3), z = A * Math.cos(nW * th - t * 3.4); P.push([r * Math.cos(th + rot), r * Math.sin(th + rot) * tilt - z * .45]); }
+      c.globalCompositeOperation = 'lighter'; c.lineCap = 'round'; c.lineJoin = 'round';
+      for (const [lw, al] of [[16, .05], [9, .12], [4.5, .45], [1.8, 1]]) for (let i = 0; i < M; i += 4) {
+        c.strokeStyle = 'hsla(' + ((190 + 130 * Math.sin(i / M * TAU + t * .7)) | 0) + ',96%,' + (lw < 2 ? 82 : 62) + '%,' + al + ')'; c.lineWidth = lw;
+        c.beginPath(); c.moveTo(P[i][0], P[i][1]); for (let j = 1; j <= 4; j++) c.lineTo(P[i + j][0], P[i + j][1]); c.stroke();
+      }
+      for (let k = 0; k < nW; k++) {     // sparks riding the crests
+        const th = (t * 3.4 + Math.PI / 2 + TAU * k) / nW, i = (((Math.round(th / TAU * M) % M) + M) % M), g = c.createRadialGradient(P[i][0], P[i][1], 0, P[i][0], P[i][1], 11);
+        g.addColorStop(0, 'rgba(255,236,170,.95)'); g.addColorStop(1, 'rgba(255,180,80,0)'); c.fillStyle = g; c.beginPath(); c.arc(P[i][0], P[i][1], 11, 0, TAU); c.fill();
+      }
+      c.restore(); c.globalCompositeOperation = 'source-over';
+    },
+    // two plates in empty space: outside, waves of every length; between the plates only the waves that fit
+    casimir(c, w, h, t) {
+      artBg(c, w, h, '#051423', '#0E2B4A'); artStars(c, w, h, t, 24);
+      const sq = 4 * Math.sin(t * .9), a = w * .4 + sq, b = w * .6 - sq, top = h * .1, bot = h * .9;
+      c.globalCompositeOperation = 'lighter'; c.lineCap = 'round';
+      const wave = (x0, x1, y, lam, amp, phase, col, lw) => { c.strokeStyle = col; c.lineWidth = lw; c.beginPath(); for (let x = x0; x <= x1; x += 2) { const yy = y + amp * Math.sin((x - x0) / lam * TAU + phase); x === x0 ? c.moveTo(x, yy) : c.lineTo(x, yy); } c.stroke(); };
+      for (let k = 0; k < 8; k++) {      // restless waves outside, all sizes
+        const y = top + (bot - top) * (k + .5) / 8, lam = 14 + (k * 37 % 11) * 6, sp = 1.5 + (k % 4) * .9, col = 'hsla(' + (18 + k * 9) + ',95%,62%,';
+        wave(0, a - 12, y, lam, 6, -t * sp, col + '.25)', 5); wave(0, a - 12, y, lam, 6, -t * sp, col + '.9)', 1.6);
+        wave(b + 12, w, y, lam * 1.13, 6, t * sp + k, col + '.25)', 5); wave(b + 12, w, y, lam * 1.13, 6, t * sp + k, col + '.9)', 1.6);
+      }
+      for (let m = 1; m <= 3; m++) {     // standing waves that fit exactly between the plates
+        const y = top + (bot - top) * (m - .5) / 3, osc = Math.cos(t * (1.6 + m * .7));
+        for (const s of [1, -1]) { c.strokeStyle = 'rgba(90,230,255,' + (s > 0 ? .95 : .25) + ')'; c.lineWidth = s > 0 ? 2.2 : 1.2; c.beginPath(); for (let x = a + 6; x <= b - 6; x += 2) { const yy = y + s * 13 * osc * Math.sin((x - a - 6) / (b - a - 12) * Math.PI * m); x === a + 6 ? c.moveTo(x, yy) : c.lineTo(x, yy); } c.stroke(); }
+      }
+      c.globalCompositeOperation = 'source-over';
+      for (const x of [a - 5, b - 5]) {   // the plates
+        const g = c.createLinearGradient(x, 0, x + 10, 0); g.addColorStop(0, '#8E9BAB'); g.addColorStop(.45, '#F4F7FA'); g.addColorStop(1, '#6F7C8C');
+        c.shadowColor = 'rgba(140,220,255,.7)'; c.shadowBlur = 14; c.fillStyle = g; c.beginPath(); c.roundRect(x, top, 10, bot - top, 4); c.fill(); c.shadowBlur = 0;
+      }
+      const pulse = .45 + .55 * Math.abs(Math.sin(t * .9)), ar = (x, dir) => { c.strokeStyle = 'rgba(255,214,102,' + pulse + ')'; c.lineWidth = 3; c.beginPath(); c.moveTo(x - dir * 26, h / 2); c.lineTo(x, h / 2); c.moveTo(x - dir * 9, h / 2 - 7); c.lineTo(x, h / 2); c.lineTo(x - dir * 9, h / 2 + 7); c.stroke(); };
+      ar(a - 14, 1); ar(b + 14, -1);
+    },
+    // one sum settles (halves filling a bar), the other runs away (a staircase climbing out of the picture)
+    series(c, w, h, t) {
+      artBg(c, w, h, '#1B1038', '#0E2A47');
+      const per = 9, ph = t % per, fade = Math.min(1, (per - ph) / .8), ease = x => 1 - Math.pow(1 - Math.max(0, Math.min(1, x)), 3);
+      c.globalAlpha = fade;
+      const x0 = w * .05, L = w * .43, y = h * .36, bh = Math.max(26, h * .24), cols = ['#19C3B1', '#39D98A', '#B5E655', '#FFD84D', '#FFA64D', '#FF7A6B', '#F564A9'];
+      c.fillStyle = 'rgba(255,255,255,.1)'; c.beginPath(); c.roundRect(x0, y, L, bh, 7); c.fill();
+      let x = x0; const lab = ['½', '¼', '⅛'];
+      for (let k = 0; k < 7; k++) {
+        const full = L / Math.pow(2, k + 1), g = ease((ph - .4 - k * .75) / .6), ww = full * g;
+        if (ww > .2) { c.fillStyle = cols[k]; c.shadowColor = cols[k]; c.shadowBlur = 10; c.beginPath(); c.roundRect(x, y, Math.max(1, ww - 1.5), bh, k ? 3 : [7, 3, 3, 7]); c.fill(); c.shadowBlur = 0;
+          if (k < 3 && g > .7) { c.fillStyle = '#10243A'; c.font = '800 ' + (k ? 15 : 18) + 'px Montserrat,system-ui,sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(lab[k], x + full / 2, y + bh / 2 + 1); } }
+        x += full;
+      }
+      c.strokeStyle = '#fff'; c.lineWidth = 2; c.setLineDash([4, 4]); c.beginPath(); c.moveTo(x0 + L + 3, y - 12); c.lineTo(x0 + L + 3, y + bh + 12); c.stroke(); c.setLineDash([]);
+      const sx = w * .56, cw = (w * .4) / 8, u = h * .135, base = h * .92;   // the staircase
+      for (let j = 1; j <= 8; j++) {
+        const g = ease((ph - .4 - (j - 1) * .7) / .55); if (g <= 0) continue;
+        for (let b = 0; b < j; b++) { const yy = base - (b + 1) * u * g; if (yy + u < -4) break; c.fillStyle = 'hsl(' + (348 - j * 12 + b * 5) + ',88%,' + (62 - b * 2) + '%)'; c.beginPath(); c.roundRect(sx + (j - 1) * cw + 1, yy + 1, cw - 2, u * g - 2, 3); c.fill(); }
+      }
+      const up = .4 + .6 * Math.abs(Math.sin(t * 2)); c.strokeStyle = 'rgba(255,255,255,' + up + ')'; c.lineWidth = 2.5; c.beginPath(); const ax = sx + 7.5 * cw; c.moveTo(ax, h * .2); c.lineTo(ax, h * .05); c.moveTo(ax - 6, h * .11); c.lineTo(ax, h * .05); c.lineTo(ax + 6, h * .11); if (ph > 6) c.stroke();
+      c.globalAlpha = 1;
+    }
   };
+  const drift = (i, t, sp, span) => (((i * 0.6180339 % 1) * span + t * sp) % span + span) % span;
+  ANIM.fxlibrary = (c, w, h, t) => {      // golden dust rising in the lamp light
+    c.clearRect(0, 0, w, h); c.globalCompositeOperation = 'lighter';
+    for (let i = 0; i < 34; i++) {
+      const x = (i * 0.37 % 1) * w + 18 * Math.sin(t * .4 + i), y = h - drift(i, t, 9 + i % 5 * 4, h + 20), r = 1 + (i % 4) * .7, al = .25 + .5 * Math.abs(Math.sin(t * .8 + i * 1.7));
+      const g = c.createRadialGradient(x, y, 0, x, y, r * 4); g.addColorStop(0, 'rgba(255,222,140,' + al + ')'); g.addColorStop(1, 'rgba(255,200,90,0)'); c.fillStyle = g; c.beginPath(); c.arc(x, y, r * 4, 0, TAU); c.fill();
+    }
+    c.globalCompositeOperation = 'source-over';
+  };
+  ANIM.fxnight = (c, w, h, t) => {        // twinkling stars and, now and then, a shooting star
+    c.clearRect(0, 0, w, h); c.globalCompositeOperation = 'lighter';
+    for (let i = 0; i < 46; i++) { const x = (i * 0.731 % 1) * w, y = (i * 0.419 % 1) * h * .7, al = .15 + .75 * Math.pow(Math.abs(Math.sin(t * (.5 + i % 7 * .17) + i)), 3); c.fillStyle = 'rgba(255,255,255,' + al + ')'; c.beginPath(); c.arc(x, y, .7 + (i % 3) * .5, 0, TAU); c.fill(); }
+    const per = 8, ph = t % per, k = Math.floor(t / per);
+    if (ph < 1.1) { const p = ph / 1.1, x0 = w * (.2 + (k * .37 % 1) * .5), y0 = h * (.06 + (k * .61 % 1) * .2), x = x0 + p * w * .28, y = y0 + p * h * .16, g = c.createLinearGradient(x - 70, y - 40, x, y); g.addColorStop(0, 'rgba(255,255,255,0)'); g.addColorStop(1, 'rgba(255,255,255,' + (1 - p) + ')'); c.strokeStyle = g; c.lineWidth = 2; c.lineCap = 'round'; c.beginPath(); c.moveTo(x - 70, y - 40); c.lineTo(x, y); c.stroke(); }
+    c.globalCompositeOperation = 'source-over';
+  };
+  ANIM.fxdaylight = (c, w, h, t) => {     // the sun breathes; light seeds drift across on the breeze
+    c.clearRect(0, 0, w, h);
+    const sx = w * .08, sy = h * .56, R = h * (.5 + .05 * Math.sin(t * .7)), g = c.createRadialGradient(sx, sy, 0, sx, sy, R); g.addColorStop(0, 'rgba(255,236,160,.5)'); g.addColorStop(1, 'rgba(255,236,160,0)'); c.fillStyle = g; c.fillRect(0, 0, w, h);
+    for (let i = 0; i < 16; i++) { const x = drift(i, t, 12 + i % 4 * 6, w + 40) - 20, y = (i * 0.29 % 1) * h + 14 * Math.sin(t * .6 + i * 2), r = 2 + i % 3; c.fillStyle = 'rgba(255,255,255,' + (.45 + .3 * Math.sin(t + i)) + ')'; c.beginPath(); c.ellipse(x, y, r * 1.6, r * .7, t * .5 + i, 0, TAU); c.fill(); }
+  };
+  const stillArt = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  function artFrame(ts) {
+    $$('canvas[data-art]').forEach(cv => {
+      const f = ANIM[cv.dataset.art], cw = cv.clientWidth, ch = cv.clientHeight; if (!f || !cw || !ch) return;
+      const r = cv.getBoundingClientRect(); if (r.bottom < 0 || r.top > innerHeight) return;
+      if (stillArt && cv._done) return; cv._done = true;
+      const dpr = Math.min(2, window.devicePixelRatio || 1), W = Math.round(cw * dpr), Hh = Math.round(ch * dpr);
+      if (cv.width !== W || cv.height !== Hh) { cv.width = W; cv.height = Hh; }
+      const c = cv.getContext('2d'); c.setTransform(dpr, 0, 0, dpr, 0, 0);
+      try { f(c, cw, ch, stillArt ? 3.2 : ts / 1000); } catch (e) { }
+    });
+    requestAnimationFrame(artFrame);
+  }
+  requestAnimationFrame(artFrame);
 
   /* ---------- building a stage ---------- */
   // mode: 'student' (editable), 'teacher' (mirror with key), 'preview' (teacher looking at the student page)
@@ -201,12 +307,12 @@
       h += '<div class="texts">' + st.texts.map(t => '<div class="tcard"><h4>' + esc(t.h) + '</h4><p>' + esc(t.p) + '</p></div>').join('') + '</div>' +
         '<textarea data-f="w" rows="7" class="essay" placeholder="Write here …"' + (mode !== 'student' ? ' readonly' : '') + '></textarea><p class="wc"><b data-wc>0</b> words · aim for ' + st.min_words + '–' + st.max_words + '</p>';
     }
-    if (st.type === 'wordwall') h += '<div data-ww></div>';
+    if (isGame(st)) h += '<div data-gm></div><div data-ww></div>';
     return h;
   }
   function stageHtml(st, mode) {
     return '<section class="stage" data-stage="' + st.id + '"><header class="sh"><div><p class="kick">' + esc(st.model || 'Unit · ' + UNIT.title) + '</p><h2>' + esc(st.title) + '</h2><p class="instr">' + esc(st.instr || '') + '</p></div>' +
-      (st.art && ART[st.art] ? '<div class="art">' + ART[st.art] + '</div>' : '') + '</header><div class="body">' + bodyHtml(st, mode) + '</div><div class="foot" data-foot></div><div data-tr></div></section>';
+      (st.art && ANIM[st.art] ? '<figure class="art"><canvas data-art="' + esc(st.art) + '" role="img" aria-label="' + esc(st.artCaption || '') + '"></canvas>' + (st.artCaption ? '<figcaption>' + esc(st.artCaption) + '</figcaption>' : '') + '</figure>' : '') + '</header><div class="body">' + bodyHtml(st, mode) + '</div><div class="foot" data-foot></div><div data-tr></div></section>';
   }
   // put the answers, the marks and (when allowed) the key into a built stage
   function fill(root, st, mode, ans, marks, keys, locked) {
@@ -314,6 +420,249 @@
   $('#videoHost').appendChild(dock); dock.hidden = true;
   function showVideo(on) { dock.hidden = !on; if (on) ytLoad(); }
 
+  /* ---------- own games: Quiz, Find the match, Match up, Spin the wheel ----------
+     One set of pairs feeds every format; the teacher picks the format. The student page has the words and the
+     definitions as two unrelated lists and never the pairing: every answer travels to the teacher page, which marks
+     it and sends back right or wrong. Nothing is decided on the student's side. */
+  const isGame = st => !!st && (st.type === 'game' || st.type === 'wordwall');
+  const GF = {
+    quiz: ['Quiz', 'Choose the expression that matches the definition.'],
+    find: ['Find the match', 'Tap the expression that matches the definition. Three wrong answers end the game.'],
+    match: ['Match up', 'Put each expression in the box beside its definition: tap an expression, then tap a box. Then press Send.'],
+    wheel: ['Spin the wheel', 'Spin the wheel, then choose the expression that matches the definition.']
+  };
+  const LOOKS = { daylight: 'Paper landscape', library: 'Magic library', night: 'Night sky', goodman: 'Plain' };
+  const gmCfg = st => { const c = (T.gm || {})[st.id] || {}; return { fmt: st.game ? (c.fmt || 'quiz') : 'ww', n: c.n || 1, look: LOOKS[c.look] ? c.look : 'daylight' }; };
+  const gmKey = st => st._k || (st._k = st.game.defs.map(d => st.pairs.find(p => p[1] === d)[0]));   // teacher only
+  const gmId = s => s.key + ':' + s.u;
+  function gmNew(key, N, plain) {
+    const order = [...Array(N).keys()];
+    if (!plain) for (let i = N - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [order[i], order[j]] = [order[j], order[i]]; }
+    return { key, u: plain ? '0' : Math.random().toString(36).slice(2, 8), order, log: [], ack: 0, place: {}, sent: false, cur: null, rot: 0, landed: true, at: 0 };
+  }
+  function gmEnsure(st, vd) {    // student: a fresh round whenever the teacher changes the game or restarts it
+    const key = vd.fmt + ':' + vd.n; let s = S.gm[st.id];
+    if (!s || s.key !== key) { s = S.gm[st.id] = gmNew(key, st.game.defs.length); gmSel = null; save('S', S); push(0); }
+    return s;
+  }
+  // where a round stands, worked out from the student's moves and the teacher's verdicts (used on both pages)
+  function gmDerive(st, s, vd) {
+    const N = st.game.defs.length, fmt = s.key.split(':')[0], mine = !!vd && vd.id === gmId(s);
+    const v = mine && vd.v ? vd.v.slice(0, s.log.length) : [];
+    const o = { fmt, N, v, res: {}, tries: {}, right: 0, wrong: 0, pending: s.log.length > v.length, max: N, done: false, lives: 3, cur: null, left: [], placed: 0 };
+    s.log.forEach(([d, w], i) => { (o.tries[d] = o.tries[d] || []).push([w, i < v.length ? v[i] : -1]); });
+    if (fmt === 'quiz' || fmt === 'wheel') {
+      v.forEach((x, i) => { o.res[s.log[i][0]] = x; x ? o.right++ : o.wrong++; });
+      o.done = v.length >= N; o.cur = fmt === 'quiz' ? (s.ack < N ? s.order[s.ack] : null) : (s.landed ? s.cur : null);
+    } else if (fmt === 'find') {
+      const q = s.order.slice();
+      v.forEach((x, i) => { const d = s.log[i][0], at = q.indexOf(d); if (at < 0) return; if (x) { o.res[d] = 1; o.right++; q.splice(at, 1); } else { o.wrong++; o.lives--; q.push(q.splice(at, 1)[0]); } });
+      o.lives = Math.max(0, o.lives); o.done = !q.length || o.lives <= 0; o.cur = o.done ? null : q[0]; o.left = q;
+    } else if (fmt === 'match') {
+      const mk = mine && vd.mk; o.placed = Object.keys(s.place).length;
+      if (mk) { for (let d = 0; d < N; d++) { o.res[d] = mk[d] ? 1 : 0; mk[d] ? o.right++ : o.wrong++; } o.done = !!s.sent; }
+      o.pending = !!s.sent && !mk;
+    }
+    o.got = o.right; return o;
+  }
+  // teacher: mark the student's moves. Only right/wrong travels, plus the answer to an item that is already closed.
+  function gmVerdict(st, s) {
+    const c = gmCfg(st), o = { fmt: c.fmt, n: c.n, look: c.look };
+    if (c.fmt === 'ww' || !st.game) return o;
+    const K = gmKey(st), ended = !!T.ended[st.id];
+    if (s && s.key === c.fmt + ':' + c.n) {
+      o.id = gmId(s); o.k = {};
+      o.v = s.log.map(([d, w]) => K[d] === w ? 1 : 0);
+      if (c.fmt === 'match') { if (s.sent || ended) { o.mk = {}; K.forEach((w, d) => { o.mk[d] = s.place[d] === w ? 1 : 0; }); } }
+      else {
+        s.log.forEach(([d], i) => { if (c.fmt !== 'find' || o.v[i]) o.k[d] = K[d]; });
+        if (c.fmt === 'find' && gmDerive(st, s, o).done) K.forEach((w, d) => { o.k[d] = w; });
+      }
+    }
+    if (ended) { o.k = {}; K.forEach((w, d) => { o.k[d] = w; }); }
+    return o;
+  }
+  const gmLive = st => { const c = gmCfg(st), s = (R.gm || {})[st.id]; return st.game && c.fmt !== 'ww' && s && s.key === c.fmt + ':' + c.n ? s : null; };
+  const gmAnswers = (st, s, D) => { const K = gmKey(st); return st.game.defs.map((d, i) => ({ def: d, key: K[i], his: D.fmt === 'match' ? (s.place[i] || '') : (D.tries[i] || []).map(t => t[0]).join(' \u2192 ') })); };
+  // teacher: keep every finished round, so the score is saved without typing
+  function gmRecord() {
+    let news = false;
+    for (const st of UNIT.stages) {
+      const s = gmLive(st); if (!s) continue;
+      const D = gmDerive(st, s, gmVerdict(st, s)); if (!D.done) continue;
+      const h = (T.gmHist = T.gmHist || {})[st.id] = T.gmHist[st.id] || {};
+      if (!h[gmId(s)]) { h[gmId(s)] = { fmt: D.fmt, got: D.got, max: D.max, wrong: D.wrong, at: Date.now(), answers: gmAnswers(st, s, D) }; news = true; }
+    }
+    if (news) save('T', T);
+    return news;
+  }
+  const hhmm = t => new Date(t).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+  // soft tones made here (no sound files); they only ever follow the student's own click
+  let actx = null, gmSel = null, gmDrag = null, landT = 0;
+  const sndOn = () => localStorage.getItem('gcu:snd') !== '0';
+  function tone(kind) {
+    if (ROLE !== 'student' || !sndOn() || !actx) return;
+    try {
+      const seq = kind === 'ok' ? [[660, 0, .12], [880, .11, .2]] : kind === 'no' ? [[220, 0, .16], [185, .14, .24]] : [[523, 0, .12], [659, .12, .12], [784, .24, .3]];
+      seq.forEach(([f, t, d]) => {
+        const os = actx.createOscillator(), g = actx.createGain(), t0 = actx.currentTime + t;
+        os.type = kind === 'no' ? 'triangle' : 'sine'; os.frequency.value = f;
+        g.gain.setValueAtTime(.0001, t0); g.gain.exponentialRampToValueAtTime(.16, t0 + .02); g.gain.exponentialRampToValueAtTime(.0001, t0 + d);
+        os.connect(g); g.connect(actx.destination); os.start(t0); os.stop(t0 + d + .05);
+      });
+    } catch (e) { }
+  }
+  function wheelSvg(st, s, D) {
+    const N = D.N, P = ['#1FA7A0', '#F2606B', '#5B4BDB', '#F2A93B'], pt2 = (a, r) => (r * Math.sin(a * Math.PI / 180)).toFixed(2) + ' ' + (-r * Math.cos(a * Math.PI / 180)).toFixed(2);
+    let lamps = ''; for (let i = 0; i < 24; i++) lamps += '<circle class="gwlamp' + (i % 2 ? ' b' : '') + '" cx="' + pt2(i * 15, 104).replace(' ', '" cy="') + '" r="2.6"/>';
+    let h = '<svg viewBox="-112 -112 224 224" role="img" aria-label="Wheel with ' + N + ' numbers"><defs><radialGradient id="gwg" cx="35%" cy="28%" r="80%"><stop offset="0" stop-color="#fff" stop-opacity=".38"/><stop offset=".5" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".22"/></radialGradient><linearGradient id="gwr" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FFE29A"/><stop offset=".5" stop-color="#C98B1E"/><stop offset="1" stop-color="#FFD772"/></linearGradient></defs><circle r="110" fill="url(#gwr)"/><circle r="99.5" fill="#22160A"/>' + lamps + '<g class="gwrot" style="transform:rotate(' + s.rot + 'deg)">';
+    for (let j = 0; j < N; j++) {
+      const a0 = j * 360 / N, a1 = (j + 1) * 360 / N, d = s.order[j], r = D.res[d], used = r !== undefined;
+      h += '<path d="M0 0L' + pt2(a0, 98) + 'A98 98 0 0 1 ' + pt2(a1, 98) + 'Z" fill="' + (used ? (r ? '#CFE9D8' : '#F3D3CE') : P[j % 4 === 0 && j === N - 1 ? 2 : j % 4]) + '" stroke="#fff" stroke-width="1.2"/>' +
+        '<text x="' + pt2((a0 + a1) / 2, 74).replace(' ', '" y="') + '" text-anchor="middle" dominant-baseline="central" font-family="Montserrat,system-ui" font-weight="800" font-size="' + (used ? 13 : 16) + '" fill="' + (used ? (r ? '#1F8A4C' : '#B42318') : '#fff') + '">' + (used ? (r ? '\u2713' : '\u2717') : j + 1) + '</text>';
+    }
+    return h + '</g><circle r="98" fill="url(#gwg)" pointer-events="none"/><circle r="15" fill="url(#gwr)"/><circle r="9" fill="#fff"/></svg>';
+  }
+  // the student's game screen (also drawn, switched off, in the teacher's "Student view")
+  function gmHtml(st, s, vd, D, ended, x) {
+    const fmt = D.fmt, N = D.N, defs = st.game.defs, k = (vd && vd.k) || {};
+    const curD = fmt === 'quiz' ? (s.ack < N ? s.order[s.ack] : null) : fmt === 'wheel' ? s.cur : D.cur;
+    const dots = (fmt === 'match' ? defs.map((_, i) => D.res[i] === 1 ? 'ok' : D.res[i] === 0 ? 'no' : s.place[i] ? 'cur' : '') : s.order.map(d => D.res[d] === 1 ? 'ok' : D.res[d] === 0 ? 'no' : d === curD ? 'cur' : '')).map(c => '<i class="' + c + '"></i>').join('');
+    const head = mid => '<div class="gmh"><b class="gmt">' + GF[fmt][0] + '</b><span class="gmp">' + mid + '</span><span class="gdots" aria-hidden="true">' + dots + '</span><span class="gms">Score ' + D.got + ' / ' + N + '</span><button type="button" class="gsnd" data-g="snd" title="Sound on or off">Sound: ' + (sndOn() ? 'on' : 'off') + '</button></div>';
+    const summary = () => '<div class="gdone"><p class="gbig">' + D.got + ' / ' + N + '</p><p class="gmsg">' + (ended && !D.done ? 'Your teacher has ended the game. Here are the answers.' : D.got === N ? 'All ' + N + ' right.' : fmt === 'find' && D.lives <= 0 ? 'No lives left. Here are the answers.' : 'Finished. Here are the answers.') + '</p><table class="gsum">' +
+      defs.map((d, i) => '<tr class="' + (D.res[i] === 1 ? 'ok' : D.res[i] === 0 || D.done ? 'no' : '') + '"><td>' + (D.res[i] === 1 ? '\u2713' : D.res[i] === 0 || D.done ? '\u2717' : '\u00b7') + '</td><td><b>' + esc(k[i] || '\u2014') + '</b></td><td>' + esc(d) + '</td></tr>').join('') + '</table>' +
+      (ended ? '' : '<button type="button" class="btn pri big" data-g="again">Play again</button>') + '</div>';
+    const wait = x.late ? 'Waiting for your teacher\u2019s page \u2026' : 'Checking \u2026';
+    const qpanel = (d, nextAct, nextLabel) => {
+      const t = D.tries[d], pick = t && t[0][0], ver = t ? t[0][1] : null;
+      return '<div class="gq"><p class="gdef' + (x.newDef ? ' in' : '') + '">' + esc(defs[d]) + '</p><div class="gopts">' + st.game.quiz[d].map((w, i) =>
+        '<button type="button" class="gopt' + (pick === w ? ' sel' + (ver === 1 ? ' ok' : ver === 0 ? ' no' : '') : '') + (ver === 0 && k[d] === w ? ' right' : '') + '" data-g="opt" data-d="' + d + '" data-w="' + esc(w) + '"' + (t || ended ? ' disabled' : '') + '><i>' + 'ABCD'[i] + '</i> ' + esc(w) + '</button>').join('') + '</div><div class="gfb">' +
+        (!t ? '' : ver === -1 ? '<span class="gwait">' + wait + '</span>' : (ver ? '<span class="gok">\u2713 Right</span>' : '<span class="gno">\u2717 Not this time' + (k[d] ? ': it is <b>' + esc(k[d]) + '</b>' : '') + '</span>') + '<button type="button" class="btn pri" data-g="' + nextAct + '">' + nextLabel + '</button>') + '</div></div>';
+    };
+    if (fmt === 'quiz') {
+      if (ended || s.ack >= N) return head('Finished') + summary();
+      return head('Question ' + (s.ack + 1) + ' of ' + N) + '<p class="gmi">' + GF.quiz[1] + '</p>' + qpanel(s.order[s.ack], 'next', s.ack === N - 1 ? 'See my score' : 'Next');
+    }
+    if (fmt === 'find') {
+      if (ended || D.done) return head('Finished') + summary();
+      const solved = {}, last = s.log[s.log.length - 1]; s.log.forEach(([d, w], i) => { if (D.v[i] === 1) solved[w] = 1; });
+      return head(D.left.length + ' to go') + '<p class="gmi">' + GF.find[1] + '</p><div class="gband"><p class="gdef' + (x.newDef ? ' in' : '') + '">' + esc(defs[D.cur]) + '</p><span class="glives" title="Lives left: ' + D.lives + '">' + '\u2665'.repeat(D.lives) + '<i>' + '\u2665'.repeat(3 - D.lives) + '</i></span></div>' +
+        (D.pending ? '<p class="gwait">' + wait + '</p>' : '') + '<div class="gtiles">' + st.game.words.map(w => solved[w]
+          ? '<button type="button" class="gtile gone" disabled>\u2713 ' + esc(w) + '</button>'
+          : '<button type="button" class="gtile' + (D.pending && last[1] === w ? ' wait' : '') + (x.fresh >= 0 && !D.v[x.fresh] && s.log[x.fresh][1] === w ? ' bad' : '') + '" data-g="tile" data-w="' + esc(w) + '"' + (D.pending ? ' disabled' : '') + '>' + esc(w) + '</button>').join('') + '</div>';
+    }
+    if (fmt === 'match') {
+      const used = Object.values(s.place), lock = s.sent || ended, tray = st.game.words.filter(w => !used.includes(w));
+      return head(D.placed + ' of ' + N + ' placed') + '<p class="gmi">' + GF.match[1] + '</p><div class="gmatch' + (gmSel && !x.ro && !lock ? ' picking' : '') + '"><div class="gtray">' +
+        (tray.length ? tray.map(w => '<button type="button" class="gtile' + (gmSel === w && !x.ro ? ' sel' : '') + '" data-g="tile" data-w="' + esc(w) + '"' + (lock ? ' disabled' : ' draggable="true"') + '>' + esc(w) + '</button>').join('') : '<span class="gnone">All placed.</span>') + '</div><ol class="gdefs">' +
+        defs.map((d, i) => '<li><button type="button" class="gbox' + (s.place[i] ? ' filled' : '') + (D.res[i] === 1 ? ' ok' : D.res[i] === 0 ? ' no' : '') + '" data-g="box" data-d="' + i + '"' + (lock ? ' disabled' : '') + '>' + (s.place[i] ? esc(s.place[i]) : '&nbsp;') + '</button><span class="gdtxt">' + esc(d) + '</span>' + (k[i] && k[i] !== s.place[i] ? '<span class="key">' + esc(k[i]) + '</span>' : '') + '</li>').join('') + '</ol></div><div class="gfoot">' +
+        (D.done ? '<span class="tag">\u2713 Sent</span><span class="score">Score: ' + D.got + ' / ' + N + '</span>' + (ended ? '' : '<button type="button" class="btn" data-g="again">Play again</button>')
+          : s.sent ? '<span class="gwait">' + wait + '</span>'
+            : ended ? '' : '<button type="button" class="btn pri big" data-g="send"' + (D.placed ? '' : ' disabled') + '>Send</button>') + '</div>';
+    }
+    if (fmt === 'wheel') {
+      if (ended || (D.done && s.cur === null)) return head('Finished') + summary();
+      const left = N - Object.keys(D.tries).length;
+      return head(left + ' to go') + '<p class="gmi">' + GF.wheel[1] + '</p><div class="gwheel"><div class="gwl"><div class="gwbox"><i class="gwptr"></i>' + wheelSvg(st, s, D) + '</div>' +
+        (s.cur === null ? '<button type="button" class="btn pri big" data-g="spin">Spin</button>' : '') + '</div><div class="gwr">' +
+        (s.cur === null ? '<p class="gwmsg">Spin the wheel to get a definition.</p>' : !s.landed ? '<p class="gwmsg">\u2026</p>' : qpanel(s.cur, D.done ? 'next' : 'spin', D.done ? 'See my score' : 'Spin again')) + '</div></div>';
+    }
+    return '';
+  }
+  // the teacher's live board: every definition, its key, and the student's answer the moment it arrives
+  function gmBoardHtml(st) {
+    const c = gmCfg(st), s = gmLive(st), K = gmKey(st), defs = st.game.defs, N = defs.length, D = s ? gmDerive(st, s, gmVerdict(st, s)) : null;
+    let h = '<div class="gboard"><div class="gbh"><b>' + GF[c.fmt][0] + '</b>';
+    if (!s) h += '<span>The student has not opened this game yet.</span>';
+    else h += '<span>' + (c.fmt === 'match' ? D.placed + ' of ' + N + ' placed \u00b7 ' + (s.sent ? 'sent' : 'not sent yet') : c.fmt === 'find' ? D.right + ' of ' + N + ' matched \u00b7 lives left: ' + D.lives : Object.keys(D.tries).length + ' of ' + N + ' answered') + '</span>' +
+      (c.fmt === 'match' && !s.sent ? '' : '<span class="gok">' + D.right + ' right</span><span class="gno">' + D.wrong + ' wrong</span>') + (D.done ? '<span class="tag end">round finished</span>' : '') + '<span class="score">Score now: ' + D.got + ' / ' + N + '</span>';
+    h += '</div><table class="gbt"><thead><tr><th></th><th>Definition</th><th>Key</th><th>The student\u2019s answer</th></tr></thead><tbody>';
+    for (const p of st.pairs) {
+      const d = defs.indexOf(p[1]), cur = !!D && !D.done && D.cur === d;
+      let chips = '';
+      if (D && c.fmt === 'match') chips = s.place[d] ? '<span class="gchip' + (D.res[d] === 1 ? ' ok' : D.res[d] === 0 ? ' no' : '') + '">' + esc(s.place[d]) + '</span>' : '';
+      else if (D) chips = (D.tries[d] || []).map(t => '<span class="gchip' + (t[1] === 1 ? ' ok' : t[1] === 0 ? ' no' : '') + '">' + esc(t[0]) + '</span>').join('');
+      h += '<tr class="' + (cur ? 'cur' : '') + '"><td>' + (cur ? '<span class="here">on screen</span>' : '') + '</td><td>' + esc(p[1]) + '</td><td class="gkw">' + esc(K[d]) + '</td><td>' + chips + '</td></tr>';
+    }
+    const hist = Object.values((T.gmHist || {})[st.id] || {});
+    return h + '</tbody></table>' + (hist.length ? '<p class="ghist"><b>Finished rounds:</b> ' + hist.map((r, i) => (i + 1) + '. ' + GF[r.fmt][0] + ' ' + r.got + '/' + r.max + ' (' + hhmm(r.at) + ')').join(' \u00b7 ') + '</p>' : '') + '</div>';
+  }
+  function gmPaint(stageEl, st, mode) {
+    const box = $('[data-gm]', stageEl); if (!box || !st.game) return;
+    const clear = () => { if (box.innerHTML) box.innerHTML = ''; box._sig = ''; };
+    if (mode === 'teacher') {
+      if (gmCfg(st).fmt === 'ww') return clear();
+      const h = gmBoardHtml(st); if (box._sig !== h) { box._sig = h; box.innerHTML = h; }
+      return;
+    }
+    let s, vd, ended;
+    if (mode === 'student') { vd = (G.gm || {})[st.id]; ended = !!G.ended[st.id]; if (!vd || !GF[vd.fmt]) return clear(); s = gmEnsure(st, vd); }
+    else { s = gmLive(st); vd = gmVerdict(st, s); ended = !!T.ended[st.id]; if (vd.fmt === 'ww') return clear(); if (!s) s = gmNew(vd.fmt + ':' + vd.n, st.game.defs.length, true); }
+    const D = gmDerive(st, s, vd), late = mode === 'student' && D.pending && Date.now() - (s.at || 0) > 4000;
+    const sig = JSON.stringify([s, vd, ended, late, mode === 'student' ? gmSel : 0, sndOn()]);
+    if (box._sig === sig) return;
+    const id = gmId(s), fresh = box._id === id && D.v.length > (box._v || 0) ? D.v.length - 1 : -1, newDef = box._id !== id || box._cur !== D.cur;
+    const sentNow = box._id === id && D.fmt === 'match' && D.done && !box._done;
+    const look = LOOKS[vd.look] ? vd.look : 'daylight';
+    box.innerHTML = '<div class="gm look-' + look + (mode === 'preview' ? ' ro' : '') + '" data-fmt="' + D.fmt + '">' + (ANIM['fx' + look] ? '<canvas class="gfx" data-art="fx' + look + '" aria-hidden="true"></canvas>' : '') + gmHtml(st, s, vd, D, ended, { fresh, newDef, late, ro: mode === 'preview' }) + '</div>';
+    if (mode === 'preview') $$('button', box).forEach(b => { b.disabled = true; });
+    const g = $('.gwrot', box);
+    if (g && box._id === id && box._rot !== undefined && s.rot > box._rot) {
+      g.style.transition = 'none'; g.style.transform = 'rotate(' + box._rot + 'deg)'; g.getBoundingClientRect();
+      g.style.transition = 'transform 3.5s cubic-bezier(.12,.72,.1,1)'; g.style.transform = 'rotate(' + s.rot + 'deg)';
+    }
+    box._sig = sig; box._id = id; box._v = D.v.length; box._cur = D.cur; box._rot = s.rot; box._done = D.done;
+    if (mode === 'student') {
+      if (fresh >= 0) tone(D.v[fresh] ? 'ok' : 'no'); else if (sentNow) tone('end');
+      const fin = $('.gdone', box) || (D.fmt === 'match' && D.done);
+      if (fin && box._fin !== id && D.got >= D.N * .75 && (fresh >= 0 || sentNow || box._seenLive === id)) {   // a little shower of paper for a good round
+        const cf = document.createElement('div'); cf.className = 'gconf'; const C = ['#0E8388', '#FB6A5A', '#E8A33D', '#6C63D9', '#2FB56A', '#FF7A90'];
+        for (let i = 0; i < 46; i++) { const p = document.createElement('i'); p.style.left = Math.random() * 100 + '%'; p.style.background = C[i % C.length]; p.style.animationDuration = (1.6 + Math.random() * 1.6) + 's'; p.style.animationDelay = Math.random() * .5 + 's'; p.style.transform = 'rotate(' + Math.random() * 360 + 'deg)'; cf.appendChild(p); }
+        $('.gm', box).appendChild(cf); setTimeout(() => cf.remove(), 4200);
+      }
+      if (fin) box._fin = id; else box._seenLive = id;
+      if (D.fmt === 'wheel' && s.cur !== null && !s.landed) {     // the definition appears when the wheel has stopped
+        clearTimeout(landT); landT = setTimeout(() => { const s2 = S.gm[st.id]; if (s2 && gmId(s2) === id && !s2.landed) { s2.landed = true; save('S', S); push(0); gmRefresh(); } }, Math.max(200, 3700 - (Date.now() - (s.at || 0))));
+      }
+    }
+  }
+  function gmRefresh() { const root = $('.stage', app); if (!root) return; const st = stageById(root.dataset.stage); if (isGame(st)) gmPaint(root, st, ROLE === 'student' ? 'student' : viewAs ? 'preview' : 'teacher'); }
+  function gmPlace(s, d, w) { if (w) { for (const k of Object.keys(s.place)) if (s.place[k] === w) delete s.place[k]; s.place[d] = w; } else delete s.place[d]; }
+  function gmClick(st, b) {      // student: every move is saved, sent and drawn at once
+    const vd = (G.gm || {})[st.id], a = b.dataset.g; if (!vd || !GF[vd.fmt]) return;
+    if (!actx && sndOn()) { try { actx = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { } }
+    if (a === 'snd') { localStorage.setItem('gcu:snd', sndOn() ? '0' : '1'); gmRefresh(); return; }
+    if (G.ended[st.id]) return;
+    const s = gmEnsure(st, vd), D = gmDerive(st, s, vd), N = D.N;
+    if (a === 'again') { S.gm[st.id] = gmNew(s.key, N); gmSel = null; }
+    else if (a === 'opt') { const d = +b.dataset.d; if (D.tries[d] || D.pending) return; s.log.push([d, b.dataset.w]); s.at = Date.now(); }
+    else if (a === 'next') { if (D.fmt === 'quiz') { if (s.log.length > s.ack && !D.pending) s.ack++; } else s.cur = null; }
+    else if (a === 'spin') {
+      if (D.pending || (s.cur !== null && !D.tries[s.cur])) return;
+      const open = s.order.map((d, j) => D.tries[d] ? -1 : j).filter(j => j >= 0); if (!open.length) { s.cur = null; } else {
+        const j = open[Math.floor(Math.random() * open.length)], centre = (j + .5) * 360 / N + (Math.random() - .5) * (360 / N) * .6;
+        s.rot = s.rot + 1440 + (((-centre - s.rot) % 360) + 360) % 360; s.cur = s.order[j]; s.landed = false; s.at = Date.now();
+      }
+    }
+    else if (a === 'tile' && D.fmt === 'find') { if (D.pending || D.done || D.cur === null) return; s.log.push([D.cur, b.dataset.w]); s.at = Date.now(); }
+    else if (a === 'tile') { if (s.sent) return; gmSel = gmSel === b.dataset.w ? null : b.dataset.w; }
+    else if (a === 'box') { if (s.sent) return; gmPlace(s, +b.dataset.d, gmSel); gmSel = null; }
+    else if (a === 'send') { if (!D.placed || s.sent) return; s.sent = true; s.at = Date.now(); }
+    else return;
+    save('S', S); push(0); gmRefresh();
+  }
+  function gmWire(stage, st) {   // student: drag and drop for Match up (tapping works too)
+    stage.addEventListener('dragstart', e => { const t = e.target.closest && e.target.closest('.gtray .gtile'); if (!t) return; gmDrag = t.dataset.w; try { e.dataTransfer.setData('text/plain', gmDrag); e.dataTransfer.effectAllowed = 'move'; } catch (x) { } });
+    stage.addEventListener('dragover', e => { const bx = e.target.closest && e.target.closest('.gbox'); if (bx && gmDrag) { e.preventDefault(); bx.classList.add('over'); } });
+    stage.addEventListener('dragleave', e => { const bx = e.target.closest && e.target.closest('.gbox'); if (bx) bx.classList.remove('over'); });
+    stage.addEventListener('drop', e => {
+      const bx = e.target.closest && e.target.closest('.gbox'), vd = (G.gm || {})[st.id]; if (!bx || !gmDrag || !vd || G.ended[st.id]) return;
+      e.preventDefault(); const s = gmEnsure(st, vd); if (!s.sent) { gmPlace(s, +bx.dataset.d, gmDrag); gmSel = null; save('S', S); push(0); }
+      gmDrag = null; gmRefresh();
+    });
+    stage.addEventListener('dragend', () => { gmDrag = null; });
+  }
+
   /* ---------- student page ---------- */
   function paintStudent() {
     const st = stageById(G.stage);
@@ -335,7 +684,9 @@
         const f = e.target.dataset.f; if (!f) return;
         (S.ans[st.id] = S.ans[st.id] || {})[f] = e.target.value; save('S', S); push(60); fillAll();
       });
+      if (isGame(st)) gmWire(stage, st);
       stage.addEventListener('click', e => {
+        const gb = e.target.closest('[data-g]'); if (gb) { if (!gb.disabled) gmClick(st, gb); return; }
         const pk = e.target.closest('.pick[data-show]'), pop = $('.opts.pop', stage);
         if (pop && !pop.classList.contains('all')) {
           const was = $('.optrow.open', pop), row = pk && $('.optrow[data-row="' + pk.dataset.show + '"]', pop);
@@ -376,11 +727,12 @@
     const ww = $('[data-ww]', stage);
     if (ww) {
       const url = G.ww && /^https:\/\/wordwall\.net\//.test(G.ww.url || '') ? G.ww.url : '';   // only Wordwall addresses are ever opened
-      const want = url ? url + '|' + G.ww.embed : '';
+      const own = !!st.game && !!(G.gm || {})[st.id] && G.gm[st.id].fmt !== 'ww';
+      const want = own ? 'own' : url ? url + '|' + G.ww.embed : '';
       if (ww.dataset.cur !== want) {
         ww.dataset.cur = want;
-        ww.innerHTML = !url ? '<p class="wait">Your teacher is choosing the game …</p>'
-          : (G.ww.embed ? '<iframe class="wwf" src="' + esc(url) + '" allow="fullscreen" allowfullscreen></iframe>' : '') + '<p><a class="btn ' + (G.ww.embed ? '' : 'pri big') + '" target="_blank" rel="noopener" href="' + esc(url) + '">Open the game in a new tab</a></p>';
+        ww.innerHTML = own ? '' : !url ? '<p class="wait">Your teacher is choosing the game …</p>'
+          : '<p class="gmi">Share this tab in the call so that your teacher can watch.</p>' + (G.ww.embed ? '<iframe class="wwf" src="' + esc(url) + '" allow="fullscreen" allowfullscreen></iframe>' : '') + '<p><a class="btn ' + (G.ww.embed ? '' : 'pri big') + '" target="_blank" rel="noopener" href="' + esc(url) + '">Open the game in a new tab</a></p>';
       }
     }
     fillAll();
@@ -425,7 +777,7 @@
     for (const s of UNIT.stages) {
       const m = marked(s) && (R.sub[s.id] || T.ended[s.id]) ? mark(s) : null;
       nav += '<button type="button" class="nv' + (s.id === viewId ? ' cur' : '') + '" data-go="' + s.id + '"><span class="t">' + clock + '′</span><span class="nm">' + esc(s.nav) + (s.flexible ? ' <i>flexible</i>' : '') + '</span>' +
-        (s.id === T.stage ? '<span class="here" title="The student is on this stage">student</span>' : '') + (T.ended[s.id] ? '<span class="tag end">ended</span>' : R.sub[s.id] ? '<span class="tag">submitted</span>' : '') + (m ? '<span class="sc">' + m.got + '/' + m.max + '</span>' : '') + '</button>';
+        (s.id === T.stage ? '<span class="here" title="The student is on this stage">student</span>' : '') + (T.ended[s.id] ? '<span class="tag end">ended</span>' : R.sub[s.id] ? '<span class="tag">submitted</span>' : '') + (m ? '<span class="sc">' + m.got + '/' + m.max + '</span>' : '') + (isGame(s) && s.game ? '<span class="sc" data-gsc="' + s.id + '"></span>' : '') + '</button>';
       clock += s.min;
     }
     const hasFields = ['lead', 'gaps', 'mcq', 'kwt', 'claims', 'writing'].includes(st.type);
@@ -433,7 +785,7 @@
     const topTools = '<button type="button" class="btn ' + (T.stage === st.id ? '' : 'pri') + '" id="sendHere" title="' + (T.stage === st.id ? 'The student is on this stage. Click to flash his screen and take him to the top of it.' : 'Opens this stage on the student\'s screen') + '">' + (T.stage === st.id ? 'Student is here' : T.stage ? 'Send student here' : 'Start: send student here') + '</button><label class="sw" title="On: when you move to another stage, the student moves with you. Off: he stays until you press Send student here."><input type="checkbox" id="follow"' + (T.follow !== false ? ' checked' : '') + '> Follows me</label>';
     let tools = '<button type="button" class="btn' + (notesOpen ? ' pri' : '') + '" id="notesBtn">Teacher notes</button>';
     if (st.choices) tools += '<label class="sw" title="On: each gap gets three options to choose from instead of typing."><input type="checkbox" id="optsOn"' + ((T.opts || {})[st.id] ? ' checked' : '') + '> Give options</label>';
-    if (hasFields && st.keys) tools += T.ended[st.id] ? '<button type="button" class="btn" id="resume">Resume task</button>' : '<button type="button" class="btn co" id="endTask" title="Locks his answers and shows him the key">End task</button>';
+    if ((hasFields && st.keys) || (isGame(st) && gmCfg(st).fmt !== 'ww')) tools += T.ended[st.id] ? '<button type="button" class="btn" id="resume">Resume task</button>' : '<button type="button" class="btn co" id="endTask" title="Locks his answers and shows him the key">End task</button>';
     let stTools = '', vTools = '';
     if (st.transcriptPart) stTools += '<label class="sw" title="On: the student sees the transcript of this part under the task."><input type="checkbox" id="trOn"' + (T.tr[st.id] ? ' checked' : '') + '> Show transcript</label>';
     if (st.type === 'video') {
@@ -446,9 +798,9 @@
     const online = Date.now() - rAt < 9000;
     app.innerHTML = '<div class="tgrid"><aside class="tnav"><div class="navh">Stages <span>' + UNIT.stages.reduce((a, s) => a + s.min, 0) + ' min</span></div>' + nav +
       '<div class="navf"><button type="button" class="btn" id="startClock">' + (T.started ? 'Restart the clock' : 'Start the clock') + '</button><button type="button" class="btn" id="saveRes">Save his answers (file)</button><button type="button" class="btn ghost" id="wipe" title="Clears the stages, the marks and the answers on this computer">Clear all answers</button></div></aside>' +
-      (notesOpen ? '<aside class="tnotes" id="tnotes"><div class="nh"><b>Teacher notes</b><span>Visible only to you</span><button type="button" id="notesX" title="Close the notes">\u2715</button></div><p>' + esc(st.notes || '') + '</p>' + (st.type === 'wordwall' ? '<table class="pairs">' + st.pairs.map(p => '<tr><td><b>' + esc(p[0]) + '</b></td><td>' + esc(p[1]) + '</td></tr>').join('') + '</table>' : '') + '</aside>' : '') +
+      (notesOpen ? '<aside class="tnotes" id="tnotes"><div class="nh"><b>Teacher notes</b><span>Visible only to you</span><button type="button" id="notesX" title="Close the notes">\u2715</button></div><p>' + esc(st.notes || '') + '</p>' + (isGame(st) ? '<table class="pairs">' + st.pairs.map(p => '<tr><td><b>' + esc(p[0]) + '</b></td><td>' + esc(p[1]) + '</td></tr>').join('') + '</table>' : '') + '</aside>' : '') +
       '<main class="tmain">' +
-      '<div class="sturow"><p class="stuline" id="stu"></p><span class="stools">' + stTools + '</span></div>' + (st.type === 'wordwall' ? '<div class="wwctl">' + wwTeacherHtml(st) + '</div>' : '') +
+      '<div class="sturow"><p class="stuline" id="stu"></p><span class="stools">' + stTools + '</span></div>' + (isGame(st) ? '<div class="wwctl">' + wwTeacherHtml(st) + '</div>' : '') +
       (viewAs
         ? '<div class="asStudent"><p class="asl">This is exactly what the student sees now' + (sSt ? '' : ' (no stage opened yet)') + '</p>' + (sSt ? stageHtml(sSt, 'preview') : '<div class="gate"><h1>' + esc(UNIT.title) + '</h1><p class="sub">' + (R.joined ? 'You are in. Your teacher will open the first task.' : 'Join the Unit') + '</p></div>') + '</div>'
         : stageHtml(st, 'teacher')) +
@@ -483,27 +835,46 @@
       const f = b.parentElement.dataset.adj, cur = mark(st).f[f], nx = Math.max(0, Math.min(st.marksEach || 1, cur + (+b.dataset.d)));
       (T.adj[st.id] = T.adj[st.id] || {})[f] = nx; commit();
     });
-    const wsel = $('#wwPick'); if (wsel) wsel.onchange = () => { T.ww = +wsel.value; commit(); };
+    const gcf = () => (T.gm[st.id] = T.gm[st.id] || gmCfg(st));
+    const wsel = $('#gmFmt'); if (wsel) wsel.onchange = () => { const v = wsel.value, c = gcf(); if (v.slice(0, 2) === 'ww') { T.ww = +v.slice(2); c.fmt = 'ww'; } else c.fmt = v; commit(); };
+    const glk = $('#gmLook'); if (glk) glk.onchange = () => { gcf().look = glk.value; commit(); };
+    const grs = $('#gmRestart'); if (grs) grs.onclick = () => { const c = gcf(); c.n = (c.n || 1) + 1; delete T.ended[st.id]; commit(); };
     const wsc = $('#wwScore'); if (wsc) wsc.oninput = () => { T.wwScore = wsc.value; save('T', T); };
     fillAll();
   }
-  function wwTeacherHtml(st) {
-    const g = UNIT.wordwall.games || [];
-    return (g.length
-      ? '<label>Template he gets: <select id="wwPick">' + g.map((x, i) => '<option value="' + i + '"' + (i === T.ww ? ' selected' : '') + '>' + esc(x.label) + '</option>').join('') + '</select></label><p><a target="_blank" rel="noopener" href="' + esc(g[T.ww] ? g[T.ww].url : '#') + '">Open this game yourself</a>' + (UNIT.wordwall.results ? ' · <a target="_blank" rel="noopener" href="' + esc((g[T.ww] && g[T.ww].results) || UNIT.wordwall.results) + '">Wordwall results page</a>' : '') + '</p>'
+  function wwTeacherHtml(st) {      // the teacher picks the game: our own formats first, the Wordwall templates as a reward round
+    const g = UNIT.wordwall.games || [], c = gmCfg(st), cur = c.fmt === 'ww' ? 'ww' + T.ww : c.fmt;
+    const opt = (v, l) => '<option value="' + v + '"' + (v === cur ? ' selected' : '') + '>' + esc(l) + '</option>';
+    let h = '<label>Game: <select id="gmFmt">' + (st.game ? '<optgroup label="Our own games (you see every answer)">' + Object.keys(GF).map(k => opt(k, GF[k][0])).join('') + '</optgroup>' : '') +
+      (g.length ? '<optgroup label="Wordwall (reward round)">' + g.map((x, i) => opt('ww' + i, 'Wordwall: ' + x.label)).join('') + '</optgroup>' : '') + '</select></label>';
+    if (c.fmt !== 'ww') return h + '<label>Look: <select id="gmLook">' + Object.keys(LOOKS).map(k => '<option value="' + k + '"' + (k === c.look ? ' selected' : '') + '>' + LOOKS[k] + '</option>').join('') + '</select></label>' +
+      '<button type="button" class="btn" id="gmRestart" title="Gives the student a fresh round of this game. Finished rounds stay in the list and in the saved file.">Restart game</button>';
+    return h + (g.length
+      ? '<p><a target="_blank" rel="noopener" href="' + esc(g[T.ww] ? g[T.ww].url : '#') + '">Open this game yourself</a>' + (UNIT.wordwall.results ? ' · <a target="_blank" rel="noopener" href="' + esc((g[T.ww] && g[T.ww].results) || UNIT.wordwall.results) + '">Wordwall results page</a>' : '') + '</p>'
       : '<p class="warn">No Wordwall game has been set for this Unit yet.</p>') +
-      '<label>His score (type it in): <input id="wwScore" value="' + esc(T.wwScore) + '" size="8"></label>';
+      '<label>Wordwall score (type it in): <input id="wwScore" value="' + esc(T.wwScore) + '" size="8"></label>';
   }
   function commit() { save('T', T); push(0); paint(); }
   function saveResults() {
     const out = { unit: UNIT.title, record: UNIT.record || '', savedAt: new Date().toISOString(), wordwallScore: T.wwScore, stages: [] };
     let lines = ['# ' + UNIT.title + ' – the student\'s answers', UNIT.record || '', 'Saved: ' + new Date().toLocaleString('en-GB'), ''];
     for (const st of UNIT.stages) {
-      const a = R.ans[st.id]; if (!a && st.type !== 'wordwall') continue;
+      if (isGame(st)) {
+        const hist = Object.values((T.gmHist || {})[st.id] || {}), s = gmLive(st), D = s ? gmDerive(st, s, gmVerdict(st, s)) : null;
+        const live = D && !D.done && (s.log.length || D.placed) ? { fmt: D.fmt, got: D.got, max: D.max, wrong: D.wrong, answers: gmAnswers(st, s, D) } : null;
+        out.stages.push({ id: st.id, title: st.nav, game: { rounds: hist, unfinished: live }, wordwallScore: T.wwScore || '' });
+        lines.push('## ' + st.nav);
+        const roundLines = (r, label) => { lines.push(label + ' · ' + GF[r.fmt][0] + ' · score ' + r.got + '/' + r.max + (r.wrong ? ' · ' + r.wrong + ' wrong' : '') + (r.at ? ' · ' + hhmm(r.at) : '')); r.answers.forEach(x => lines.push('- ' + x.def + ' → ' + (x.his || '(no answer)') + (x.his === x.key ? '' : '  (key: ' + x.key + ')'))); };
+        hist.forEach((r, i) => roundLines(r, 'Round ' + (i + 1)));
+        if (live) roundLines(live, 'Unfinished round');
+        if (!hist.length && !live) lines.push('No game was played inside the page.');
+        if (T.wwScore) lines.push('Wordwall score: ' + T.wwScore);
+        lines.push(''); continue;
+      }
+      const a = R.ans[st.id]; if (!a) continue;
       const m = marked(st) ? mark(st) : null;
       out.stages.push({ id: st.id, title: st.nav, model: st.model || '', answers: a || {}, key: st.keys || null, marks: m, submitted: !!R.sub[st.id], ended: !!T.ended[st.id] });
       lines.push('## ' + st.nav + (m ? ' – ' + m.got + '/' + m.max : ''));
-      if (st.type === 'wordwall') lines.push('Wordwall score: ' + (T.wwScore || 'not recorded'));
       for (const [f, v] of Object.entries(a || {})) lines.push('- ' + f + ': ' + String(v).replace(/\n/g, ' ') + (st.keys && st.keys[f] ? '  (key: ' + st.keys[f].join(' / ') + (m ? '; ' + m.f[f] + ' mark' : '') + ')' : ''));
       lines.push('');
     }
@@ -516,7 +887,7 @@
   /* ---------- shared painting ---------- */
   /* ---------- pointer: the teacher marks one spot, the student sees it ---------- */
   const PT = 'h2, .instr, p, li, .g, .lead-item';
-  const ptList = root => $$(PT, root).filter(e => !e.closest('.pophint, [data-tr], [data-foot], [data-ww], .adj, .opts, .art'));
+  const ptList = root => $$(PT, root).filter(e => !e.closest('.pophint, [data-tr], [data-foot], [data-ww], [data-gm], .adj, .opts, .art'));
   let pointOn = false, lastPt = 0;
   function applyPoint(root, st) {
     $$('.pointed', root).forEach(e => e.classList.remove('pointed'));
@@ -552,6 +923,7 @@
       const st = stageById(G.stage), root = $('.stage', app); if (!st || !root) return;
       const shown = S.sub[st.id] || G.ended[st.id];
       fill(root, st, 'student', S.ans[st.id], shown ? G.marks[st.id] : null, G.keys[st.id], S.sub[st.id] || G.ended[st.id]);
+      if (isGame(st)) gmPaint(root, st, 'student');
       applyPoint(root, st);
     } else {
       const root = $('.stage', app);
@@ -569,11 +941,13 @@
         }
         else if (foot && marked(st)) { const m = mark(st); foot.innerHTML = (R.sub[st.id] ? '<span class="tag">\u2713 Submitted</span>' : '<span class="tag wait">Not submitted yet</span>') + '<span class="score">Score now: ' + m.got + ' / ' + m.max + '</span>'; }
         else if (foot && ['lead', 'claims', 'writing'].includes(st.type)) foot.innerHTML = T.ended[st.id] ? '' : R.sub[st.id] ? '<span class="tag done">\u2713 Submitted</span>' : '<span class="tag wait">Not submitted yet</span>';
-        const ww = $('[data-ww]', root); if (ww && !ww.innerHTML) ww.innerHTML = '<p class="wait">The student plays the Wordwall game here. Ask him to share this tab in Meet; the template and the score box are above.</p>';
+        if (isGame(st)) gmPaint(root, st, viewAs ? 'preview' : 'teacher');
+        const ww = $('[data-ww]', root), wwOn = isGame(st) && gmCfg(st).fmt === 'ww'; if (ww && wwOn !== !!ww.innerHTML) ww.innerHTML = wwOn ? '<p class="wait">The student plays the Wordwall game here. Ask the student to share this tab in the call; the game and the score box are above.</p>' : '';
         const trBox = $('[data-tr]', root);
         if (trBox && viewAs) { const want = T.tr[st.id] && st.transcriptPart ? '1' : ''; if (trBox.dataset.on !== want) { trBox.dataset.on = want; trBox.innerHTML = want ? '<details class="tr" open><summary>Transcript</summary><p>' + esc(UNIT.transcripts[st.transcriptPart]) + '</p></details>' : ''; } }
         if (trBox && !trBox.innerHTML && st.transcriptPart && !viewAs) trBox.innerHTML = '<details class="tr"><summary>Transcript (yours; he sees it only if you switch it on)</summary><p>' + esc(UNIT.transcripts[st.transcriptPart]) + '</p></details>';
       }
+      $$('[data-gsc]').forEach(el => { const gs = stageById(el.dataset.gsc), s = gmLive(gs), hist = Object.values((T.gmHist || {})[gs.id] || {}), D = s ? gmDerive(gs, s, gmVerdict(gs, s)) : null, last = hist[hist.length - 1]; el.textContent = D && (s.log.length || D.placed) ? D.got + '/' + D.max : last ? last.got + '/' + last.max : ''; });
       const stu = $('#stu'); if (stu) {
         const online = Date.now() - rAt < 9000, sv = stageById(R.view);
         stu.innerHTML = (online ? '<b class="on">Online</b>' : '<b class="off">Not connected</b>') + (R.joined ? '' : ' · has not pressed Join yet') + ' · On his screen: ' + esc(sv ? sv.nav : 'waiting screen') + (studentVideoLine() ? ' · ' + esc(studentVideoLine()) : '');
@@ -595,9 +969,11 @@
     } else if (!passive && bar) bar.remove();
     if (ROLE === 'teacher') { const c = $('#clock'); if (c) c.textContent = T.started ? mmss((Date.now() - T.started) / 1000) : '0:00'; }
   }
-  setInterval(() => { paintStatus(); if (ROLE === 'teacher') fillAll(); }, 1000);
+  setInterval(() => { paintStatus(); if (ROLE === 'teacher') fillAll(); else gmRefresh(); }, 1000);
   function paint() { if (ROLE === 'teacher') paintTeacher(); else paintStudent(); paintStatus(); }
 
+  // a click on a moving picture makes it big; another click makes it small again
+  document.addEventListener('click', e => { const f = e.target.closest && e.target.closest('figure.art'); if (f && !pointOn) f.classList.toggle('big'); });
   $('#unitName').textContent = UNIT.title;
   if (S.joined && ROLE === 'student') ytLoad();
   paint(); netStart();
