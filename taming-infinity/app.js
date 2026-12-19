@@ -108,7 +108,7 @@
   }
   const marked = st => st.keys && st.type !== 'lead';
   function teacherSnap() {
-    const o = { type: 't', stage: T.stage, ended: T.ended, reopen: T.reopen, focus: T.focus, video: T.video, marks: {}, keys: {}, trOn: Object.keys(T.tr).filter(k => T.tr[k]), ww: null };
+    const o = { type: 't', stage: T.stage, ended: T.ended, reopen: T.reopen, focus: T.focus, video: T.video, marks: {}, keys: {}, trOn: Object.keys(T.tr).filter(k => T.tr[k]), ww: null, wipe: T.wipe || 0 };
     for (const st of UNIT.stages) {
       if (marked(st) && (R.sub[st.id] || T.ended[st.id])) o.marks[st.id] = mark(st);
       if (st.keys && T.ended[st.id]) { o.keys[st.id] = {}; for (const [f, acc] of Object.entries(st.keys)) o.keys[st.id][f] = acc[0]; }
@@ -136,10 +136,12 @@
       const before = sig();
       const tr = G.tr; G = m; G.tr = {}; (m.trOn || []).forEach(k => { if (tr[k]) G.tr[k] = tr[k]; });
       gAt = Date.now();
+      let wiped = false;
+      if (G.wipe && G.wipe !== S.wipeSeen) { S.wipeSeen = G.wipe; S.ans = {}; S.sub = {}; S.seen = {}; save('S', S); wiped = true; const ap = $('#app'); if (ap) ap.innerHTML = ''; push(); }
       // "Resume task" on the teacher's side unlocks a submitted task
       for (const [id, n] of Object.entries(G.reopen || {})) if ((S.seen[id] || 0) < n) { S.seen[id] = n; S.sub[id] = false; save('S', S); push(); }
       if (G.focus && G.focus !== S.focusSeen) { S.focusSeen = G.focus; save('S', S); flash(); }
-      if (before !== sig()) paint(); else fillAll();
+      if (wiped || before !== sig()) paint(); else fillAll();
       paintStatus();
     }
   }
@@ -411,7 +413,7 @@
     }
     const hasFields = ['lead', 'gaps', 'mcq', 'kwt', 'claims', 'writing'].includes(st.type);
     const idx = UNIT.stages.indexOf(st);
-    const topTools = '<button type="button" class="btn ' + (T.stage === st.id ? '' : 'pri') + '" id="sendHere" title="' + (T.stage === st.id ? 'The student is on this stage. Click to flash his screen and take him to the top of it.' : 'Opens this stage on the student\'s screen') + '">' + (T.stage === st.id ? 'Student is here' : 'Send student here') + '</button>';
+    const topTools = '<button type="button" class="btn ' + (T.stage === st.id ? '' : 'pri') + '" id="sendHere" title="' + (T.stage === st.id ? 'The student is on this stage. Click to flash his screen and take him to the top of it.' : 'Opens this stage on the student\'s screen') + '">' + (T.stage === st.id ? 'Student is here' : T.stage ? 'Send student here' : 'Start: send student here') + '</button><label class="sw" title="On: when you move to another stage, the student moves with you. Off: he stays until you press Send student here."><input type="checkbox" id="follow"' + (T.follow !== false ? ' checked' : '') + '> Follows me</label>';
     let tools = '<button type="button" class="btn' + (notesOpen ? ' pri' : '') + '" id="notesBtn">Teacher notes</button>';
     if (hasFields && st.keys) tools += T.ended[st.id] ? '<button type="button" class="btn" id="resume">Resume task</button>' : '<button type="button" class="btn co" id="endTask" title="Locks his answers and shows him the key">End task</button>';
     if (st.transcriptPart) tools += '<label class="sw"><input type="checkbox" id="trOn"' + (T.tr[st.id] ? ' checked' : '') + '> Transcript</label>';
@@ -435,11 +437,13 @@
       tools.replace('>Teacher notes<', '>Notes<') + '<label class="sw view"><input type="checkbox" id="viewAs"' + (viewAs ? ' checked' : '') + '> Student view</label>' + topTools;
     $('#notesBtn').onclick = () => { notesOpen = !notesOpen; paint(); };
     const nx = $('#notesX'); if (nx) nx.onclick = () => { notesOpen = false; paint(); };
-    $('#stBack').onclick = () => { if (idx) { viewId = UNIT.stages[idx - 1].id; paint(); } };
-    $('#stNext').onclick = () => { if (idx < UNIT.stages.length - 1) { viewId = UNIT.stages[idx + 1].id; paint(); } };
+    $('#stBack').onclick = () => { if (idx) goTo(UNIT.stages[idx - 1].id); };
+    $('#stNext').onclick = () => { if (idx < UNIT.stages.length - 1) goTo(UNIT.stages[idx + 1].id); };
     showVideo(st.type === 'video' && !viewAs);
     // wiring
-    $$('[data-go]').forEach(b => b.onclick = () => { viewId = b.dataset.go; paint(); });
+    const goTo = id => { viewId = id; if (T.follow !== false && T.stage && T.stage !== id) { T.stage = id; commit(); } else paint(); };
+    $$('[data-go]').forEach(b => b.onclick = () => goTo(b.dataset.go));
+    const fo = $('#follow'); if (fo) fo.onchange = () => { T.follow = fo.checked; if (fo.checked && T.stage && T.stage !== st.id) T.stage = st.id; commit(); };
     $('#sendHere').onclick = () => { if (T.stage === st.id) T.focus = Date.now(); T.stage = st.id; if (!T.started) T.started = Date.now(); commit(); };
     const e1 = $('#endTask'); if (e1) e1.onclick = () => { T.ended[st.id] = true; commit(); };
     const e2 = $('#resume'); if (e2) e2.onclick = () => { delete T.ended[st.id]; T.reopen[st.id] = (T.reopen[st.id] || 0) + 1; commit(); };
@@ -450,7 +454,7 @@
     $('#viewAs').onchange = e => { viewAs = e.target.checked; paint(); };
     $('#startClock').onclick = () => { T.started = Date.now(); commit(); };
     $('#saveRes').onclick = saveResults;
-    $('#wipe').onclick = () => { if (!confirm('Clear the stages, the marks and the student\'s answers on this computer? (His own browser keeps his answers until he reloads with a new link.)')) return; ['T', 'R'].forEach(k => localStorage.removeItem(LS + ':' + k)); location.reload(); };
+    $('#wipe').onclick = () => { if (!confirm('Clear the stages, the marks and the answers, here and on the student\'s screen?')) return; localStorage.removeItem(LS + ':R'); save('T', { stage: null, ended: {}, reopen: {}, adj: {}, tr: {}, focus: 0, video: { part: null, playing: false, t: 0, full: false, free: false }, ww: 0, wwScore: '', started: 0, wipe: Date.now() }); location.reload(); };
     $$('[data-adj] button').forEach(b => b.onclick = () => {
       const f = b.parentElement.dataset.adj, cur = mark(st).f[f], nx = Math.max(0, Math.min(st.marksEach || 1, cur + (+b.dataset.d)));
       (T.adj[st.id] = T.adj[st.id] || {})[f] = nx; commit();
@@ -498,7 +502,13 @@
         if (viewAs) { const sn = teacherSnap(); fill(root, st, 'preview', R.ans[st.id], has ? sn.marks[st.id] : null, sn.keys[st.id], true); }
         else fill(root, st, 'teacher', R.ans[st.id], marked(st) && has ? mark(st) : null, st.keys, true);
         const foot = $('[data-foot]', root);
-        if (foot && marked(st)) { const m = mark(st); foot.innerHTML = (R.sub[st.id] ? '<span class="tag">\u2713 Submitted</span>' : '<span class="tag wait">Not submitted yet</span>') + '<span class="score">Score now: ' + m.got + ' / ' + m.max + '</span>'; }
+        if (foot && viewAs) {
+          const open = ['lead', 'claims', 'writing'].includes(st.type), exam = ['gaps', 'mcq', 'kwt'].includes(st.type) && !st.keysless;
+          foot.innerHTML = T.ended[st.id] ? '<span class="tag end">Task ended \u00b7 answers shown</span>'
+            : open ? (R.sub[st.id] ? '<span class="tag done">\u2713 Sent</span><button type="button" class="btn" disabled>Change my answer</button>' : '<button type="button" class="btn pri" disabled>Send</button>')
+              : exam ? (R.sub[st.id] ? '<span class="tag">\u2713 Sent</span>' : '<button type="button" class="btn pri" disabled>Send</button>') : '';
+        }
+        else if (foot && marked(st)) { const m = mark(st); foot.innerHTML = (R.sub[st.id] ? '<span class="tag">\u2713 Submitted</span>' : '<span class="tag wait">Not submitted yet</span>') + '<span class="score">Score now: ' + m.got + ' / ' + m.max + '</span>'; }
         else if (foot && ['lead', 'claims', 'writing'].includes(st.type)) foot.innerHTML = T.ended[st.id] ? '' : R.sub[st.id] ? '<span class="tag done">\u2713 Submitted</span>' : '<span class="tag wait">Not submitted yet</span>';
         const ww = $('[data-ww]', root); if (ww && !ww.innerHTML) ww.innerHTML = '<p class="wait">The student plays the Wordwall game here. Ask him to share this tab in Meet; the template and the score box are above.</p>';
         const trBox = $('[data-tr]', root);
