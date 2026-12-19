@@ -334,11 +334,11 @@
     let fh = '';
     if (ended) fh = '<span class="tag end">Task ended · answers shown</span>';
     else if (['lead', 'claims', 'writing'].includes(st.type)) fh = sub
-      ? '<span class="tag done">\u2713 Sent to your teacher</span><button type="button" class="btn" id="unsub">Change my answer</button>'
-      : '<button type="button" class="btn pri" id="submit">I have finished</button>';
+      ? '<span class="tag done">\u2713 Submitted</span><button type="button" class="btn" id="unsub">Change my answer</button>'
+      : '<button type="button" class="btn pri" id="submit">Submit</button>';
     else if (st.keysless || !['gaps', 'mcq', 'kwt'].includes(st.type)) fh = '';
     else if (sub) fh = '<span class="tag">Submitted</span>';
-    else fh = '<button type="button" class="btn pri" id="submit">Submit my answers</button>';
+    else fh = '<button type="button" class="btn pri" id="submit">Submit</button>';
     if (m && (sub || ended)) fh += '<span class="score">Score: ' + m.got + ' / ' + m.max + '</span>';
     foot.innerHTML = fh;
     const sb = $('#submit', foot); if (sb) sb.onclick = () => { S.sub[st.id] = true; save('S', S); push(0); paint(); };
@@ -490,8 +490,8 @@
         if (viewAs) { const sn = teacherSnap(); fill(root, st, 'preview', R.ans[st.id], has ? sn.marks[st.id] : null, sn.keys[st.id], true); }
         else fill(root, st, 'teacher', R.ans[st.id], marked(st) && has ? mark(st) : null, st.keys, true);
         const foot = $('[data-foot]', root);
-        if (foot && marked(st)) { const m = mark(st); foot.innerHTML = (R.sub[st.id] ? '<span class="tag">He has submitted</span>' : '<span class="tag wait">Not submitted yet</span>') + '<span class="score">Score now: ' + m.got + ' / ' + m.max + '</span>'; }
-        else if (foot && ['lead', 'claims', 'writing'].includes(st.type)) foot.innerHTML = T.ended[st.id] ? '' : R.sub[st.id] ? '<span class="tag done">\u2713 He has finished</span>' : '<span class="tag wait">Still writing</span>';
+        if (foot && marked(st)) { const m = mark(st); foot.innerHTML = (R.sub[st.id] ? '<span class="tag">\u2713 Submitted</span>' : '<span class="tag wait">Not submitted yet</span>') + '<span class="score">Score now: ' + m.got + ' / ' + m.max + '</span>'; }
+        else if (foot && ['lead', 'claims', 'writing'].includes(st.type)) foot.innerHTML = T.ended[st.id] ? '' : R.sub[st.id] ? '<span class="tag done">\u2713 Submitted</span>' : '<span class="tag wait">Not submitted yet</span>';
         const ww = $('[data-ww]', root); if (ww && !ww.innerHTML) ww.innerHTML = '<p class="wait">The student plays the Wordwall game here. Ask him to share this tab in Meet; the template and the score box are above.</p>';
         const trBox = $('[data-tr]', root);
         if (trBox && !trBox.innerHTML && st.transcriptPart && !viewAs) trBox.innerHTML = '<details class="tr"><summary>Transcript (yours; he sees it only if you switch it on)</summary><p>' + esc(UNIT.transcripts[st.transcriptPart]) + '</p></details>';
