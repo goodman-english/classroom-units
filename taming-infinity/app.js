@@ -108,7 +108,7 @@
   }
   const marked = st => st.keys && st.type !== 'lead';
   function teacherSnap() {
-    const o = { type: 't', stage: T.stage, ended: T.ended, reopen: T.reopen, focus: T.focus, video: T.video, marks: {}, keys: {}, trOn: Object.keys(T.tr).filter(k => T.tr[k]), ww: null, wipe: T.wipe || 0 };
+    const o = { type: 't', stage: T.stage, ended: T.ended, reopen: T.reopen, focus: T.focus, video: T.video, marks: {}, keys: {}, trOn: Object.keys(T.tr).filter(k => T.tr[k]), ww: null, wipe: T.wipe || 0, point: T.point || null };
     for (const st of UNIT.stages) {
       if (marked(st) && (R.sub[st.id] || T.ended[st.id])) o.marks[st.id] = mark(st);
       if (st.keys && T.ended[st.id]) { o.keys[st.id] = {}; for (const [f, acc] of Object.entries(st.keys)) o.keys[st.id][f] = acc[0]; }
@@ -438,13 +438,14 @@
       '</main></div>';
     let tt = $('#topTools'); if (!tt) { tt = document.createElement('span'); tt.id = 'topTools'; tt.className = 'toptools'; $('.top').insertBefore(tt, $('.ctl')); }
     tt.innerHTML = '<span class="pg"><button type="button" class="btn" id="stBack" title="Previous stage"' + (idx ? '' : ' disabled') + '>\u2039</button><b class="cnt">' + (idx + 1) + ' / ' + UNIT.stages.length + '</b><button type="button" class="btn" id="stNext" title="Next stage"' + (idx < UNIT.stages.length - 1 ? '' : ' disabled') + '>\u203A</button></span>' +
-      tools.replace('>Teacher notes<', '>Notes<') + '<label class="sw view"><input type="checkbox" id="viewAs"' + (viewAs ? ' checked' : '') + '> Student view</label>' + topTools;
+      tools.replace('>Teacher notes<', '>Notes<') + '<label class="sw view"><input type="checkbox" id="viewAs"' + (viewAs ? ' checked' : '') + '> Student view</label>' + topTools + '<button type="button" class="btn' + (pointOn ? ' co' : '') + '" id="ptBtn" title="' + (pointOn ? 'Pointer is on: click a sentence, a gap or a line and it lights up on the student\'s screen. Click it again to clear. Click this button to switch the pointer off.' : 'Switch on, then click a sentence, a gap or a line: it lights up on the student\'s screen') + '">Point</button>';
     $('#notesBtn').onclick = () => { notesOpen = !notesOpen; paint(); };
     const nx = $('#notesX'); if (nx) nx.onclick = () => { notesOpen = false; paint(); };
     $('#stBack').onclick = () => { if (idx) goTo(UNIT.stages[idx - 1].id); };
     $('#stNext').onclick = () => { if (idx < UNIT.stages.length - 1) goTo(UNIT.stages[idx + 1].id); };
     showVideo(st.type === 'video' && !viewAs);
     // wiring
+    $('#ptBtn').onclick = () => { pointOn = !pointOn; document.body.classList.toggle('pointing', pointOn); if (!pointOn && T.point) { T.point = null; commit(); } else paint(); };
     const goTo = id => { viewId = id; if (T.follow !== false && T.stage && T.stage !== id) { T.stage = id; commit(); } else paint(); };
     $$('[data-go]').forEach(b => b.onclick = () => goTo(b.dataset.go));
     const fo = $('#follow'); if (fo) fo.onchange = () => { T.follow = fo.checked; if (fo.checked && T.stage && T.stage !== st.id) T.stage = st.id; commit(); };
@@ -495,15 +496,41 @@
   function dl(name, text, type) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; document.body.appendChild(a); a.click(); a.remove(); }
 
   /* ---------- shared painting ---------- */
+  /* ---------- pointer: the teacher marks one spot, the student sees it ---------- */
+  const PT = 'h2, .instr, p, li, .g, .lead-item';
+  const ptList = root => $$(PT, root).filter(e => !e.closest('.pophint, [data-tr], [data-foot], [data-ww], .adj, .opts, .art'));
+  let pointOn = false, lastPt = 0;
+  function applyPoint(root, st) {
+    $$('.pointed', root).forEach(e => e.classList.remove('pointed'));
+    const p = ROLE === 'teacher' ? T.point : G.point;
+    if (!p || !st || p.id !== st.id) return;
+    const el = ptList(root)[p.i]; if (!el) return;
+    el.classList.add('pointed');
+    if (ROLE === 'student' && p.at !== lastPt) { lastPt = p.at; try { el.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (e) { } }
+  }
+  if (ROLE === 'teacher') document.addEventListener('click', e => {
+    if (!pointOn || viewAs) return;
+    const root = e.target.closest && e.target.closest('.tmain .stage'); if (!root) return;
+    const list = ptList(root); let el = e.target.closest(PT);
+    while (el && !list.includes(el)) el = el.parentElement && el.parentElement.closest(PT);
+    if (!el) return;
+    e.preventDefault(); e.stopPropagation();
+    const i = list.indexOf(el), id = root.dataset.stage;
+    T.point = T.point && T.point.id === id && T.point.i === i ? null : { id, i, at: Date.now() };
+    commit();
+  }, true);
+
   function fillAll() {
     if (ROLE === 'student') {
       const st = stageById(G.stage), root = $('.stage', app); if (!st || !root) return;
       const shown = S.sub[st.id] || G.ended[st.id];
       fill(root, st, 'student', S.ans[st.id], shown ? G.marks[st.id] : null, G.keys[st.id], S.sub[st.id] || G.ended[st.id]);
+      applyPoint(root, st);
     } else {
       const root = $('.stage', app);
       if (root) {
         const st = stageById(root.dataset.stage), has = R.sub[st.id] || T.ended[st.id];
+        setTimeout(() => { if (!viewAs) applyPoint(root, st); });
         if (viewAs) { const sn = teacherSnap(); fill(root, st, 'preview', R.ans[st.id], has ? sn.marks[st.id] : null, sn.keys[st.id], true); }
         else fill(root, st, 'teacher', R.ans[st.id], marked(st) && has ? mark(st) : null, st.keys, true);
         const foot = $('[data-foot]', root);

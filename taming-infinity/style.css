@@ -132,3 +132,9 @@ body.student .pick{cursor:pointer}body.student .pick:after{content:" \25BE";colo
 /* header decluttered (19 Dec, after the lesson): no static "Teacher view" pill; key word beside each cloze gap */
 body.teacher .top .who{display:none}
 .g .key{margin-left:2px}
+
+/* pointer (19 Dec): the teacher marks one spot, it lights up on the student's screen */
+.pointed{outline:3px solid var(--coral);outline-offset:4px;border-radius:6px;background:rgba(251,106,90,.13);animation:ptpulse 1s ease-in-out 3}
+@keyframes ptpulse{50%{outline-offset:9px;background:rgba(251,106,90,.28)}}
+body.pointing .tmain .stage :is(h2,.instr,p,li,.g,.lead-item){cursor:crosshair}
+body.pointing .tmain .stage :is(h2,.instr,p,li,.g,.lead-item):hover{outline:2px dashed var(--coral);outline-offset:3px}
