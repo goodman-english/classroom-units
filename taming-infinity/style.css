@@ -138,3 +138,8 @@ body.teacher .top .who{display:none}
 @keyframes ptpulse{50%{outline-offset:9px;background:rgba(251,106,90,.28)}}
 body.pointing .tmain .stage :is(h2,.instr,p,li,.g,.lead-item){cursor:crosshair}
 body.pointing .tmain .stage :is(h2,.instr,p,li,.g,.lead-item):hover{outline:2px dashed var(--coral);outline-offset:3px}
+
+/* listening task: options instead of typing, when the teacher switches them on (19 Dec) */
+.chips{display:none;gap:8px;flex-wrap:wrap;margin:8px 0 4px}
+.withopts .chips{display:flex}
+body.student .withopts input[data-f]{background:var(--tealL);cursor:default}
