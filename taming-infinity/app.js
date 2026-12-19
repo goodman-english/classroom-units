@@ -369,6 +369,12 @@
     const box = document.createElement('span'); box.className = 'ctl';
     box.innerHTML = '<button type="button" data-z="-1" title="Smaller text">A\u2212</button><button type="button" data-z="1" title="Bigger text">A+</button><button type="button" id="fs" title="Full screen on or off">\u26F6 Full screen</button>';
     top.insertBefore(box, net);
+    if (ROLE === 'teacher') {
+      const mb = document.createElement('button'); mb.type = 'button'; mb.className = 'menu'; mb.title = 'Hide or show the list of stages'; mb.textContent = '\u2630 Stages';
+      top.insertBefore(mb, top.firstChild);
+      const setNav = h => { document.body.classList.toggle('nonav', h); localStorage.setItem('gcu:nonav', h ? 1 : ''); };
+      setNav(!!localStorage.getItem('gcu:nonav')); mb.onclick = () => setNav(!document.body.classList.contains('nonav'));
+    }
     box.onclick = e => {
       const b = e.target.closest('button'); if (!b) return;
       if (b.dataset.z) { z = Math.max(.8, Math.min(2.2, Math.round((z + .1 * b.dataset.z) * 10) / 10)); apply(); }
