@@ -86,3 +86,5 @@ body.teacher #videoHost{max-width:900px}
 body.flash .stage{animation:fl 1.4s ease-out}@keyframes fl{0%,60%{box-shadow:0 0 0 6px var(--coral)}100%{box-shadow:0 0 0 6px transparent}}
 @media(max-width:1180px){.tgrid{grid-template-columns:220px minmax(0,1fr)}.tnotes{grid-column:1/-1;position:static;max-height:none}}
 @media(max-width:760px){.tgrid{grid-template-columns:minmax(0,1fr)}.tnav{position:static}.sh{flex-direction:column}.art{width:100%;max-width:320px}.texts{grid-template-columns:1fr}.txt{font-size:18px}.g{white-space:normal}input[data-f]{width:8em}.kwt input.wide,.lines input.mid,.lead-item input.mid{width:100%}.kwt li>div{flex:1}.unit{flex-basis:100%;order:3}.opt{min-width:calc(50% - 8px)}}
+
+.twice{background:var(--coral);color:#fff;font:700 15px Montserrat,system-ui;padding:10px max(3vw,14px);display:flex;gap:12px;align-items:center;flex-wrap:wrap}.twice .btn{min-height:36px;padding:4px 12px}

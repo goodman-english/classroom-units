@@ -61,22 +61,31 @@
   const topicOut = 'gcu1/' + room + '/' + (ROLE === 'teacher' ? 't' : 's');
   const topicIn = 'gcu1/' + room + '/' + (ROLE === 'teacher' ? 's' : 't');
   const net = { c: [], up: RELAYS.map(() => false), lastIn: 0, lastOut: 0 };
+  // only one teacher page may lead: if the teacher link is open twice, the page opened last leads and the other one goes quiet
+  const INST = Math.random().toString(36).slice(2); let born = Date.now(), passive = false;
   function netStart() {
     RELAYS.forEach((url, i) => {
       let c;
       try { c = mqtt.connect(url, { clientId: 'gcu_' + Math.random().toString(36).slice(2, 12), keepalive: 20, reconnectPeriod: 2500, connectTimeout: 9000, clean: true }); } catch (e) { return; }
       net.c[i] = c;
-      c.on('connect', () => { net.up[i] = true; c.subscribe(topicIn); paintStatus(); push(); });
+      c.on('connect', () => { net.up[i] = true; c.subscribe(topicIn); if (ROLE === 'teacher') c.subscribe(topicOut); paintStatus(); push(); });
       c.on('close', () => { net.up[i] = false; paintStatus(); });
       c.on('error', () => { });
       c.on('message', async (t, payload) => {
         let m; try { m = await open(payload.toString()); } catch (e) { return; }
-        if (!m || !m.n || m.n <= net.lastIn) return;
+        if (!m || !m.n) return;
+        if (ROLE === 'teacher' && m.type !== 's') {
+          if (m.inst && m.inst !== INST && m.born > born && !passive) { passive = true; paintStatus(); }
+          return;
+        }
+        if (m.n <= net.lastIn) return;
         net.lastIn = m.n; receive(m);
       });
     });
   }
   async function sendMsg(obj) {
+    if (passive) return;
+    if (ROLE === 'teacher') { obj.inst = INST; obj.born = born; }
     obj.n = net.lastOut = Math.max(Date.now(), net.lastOut + 1);
     const body = await seal(obj);
     net.c.forEach((c, i) => { if (c && net.up[i]) { try { c.publish(topicOut, body); } catch (e) { } } });
@@ -455,6 +464,13 @@
     el.className = 'net ' + (up ? (other ? 'good' : 'half') : 'bad');
     el.textContent = !up ? 'No connection … trying again' : other ? (ROLE === 'teacher' ? 'Student connected' : 'Connected to your teacher') : (ROLE === 'teacher' ? 'Waiting for the student' : 'Waiting for your teacher');
     el.title = up + ' of ' + RELAYS.length + ' routes open';
+    let bar = $('#twice');
+    if (passive && !bar) {
+      bar = document.createElement('div'); bar.id = 'twice'; bar.className = 'twice';
+      bar.innerHTML = 'The teacher page is open in another tab or on another device, and that one is leading now. Close the other one, or <button type="button" class="btn">Lead from this page</button>';
+      document.body.insertBefore(bar, $('#videoHost'));
+      $('button', bar).onclick = () => { born = Date.now(); passive = false; bar.remove(); push(0); };
+    } else if (!passive && bar) bar.remove();
     if (ROLE === 'teacher') { const c = $('#clock'); if (c) c.textContent = T.started ? mmss((Date.now() - T.started) / 1000) : '0:00'; }
   }
   setInterval(() => { paintStatus(); if (ROLE === 'teacher') fillAll(); }, 1000);
