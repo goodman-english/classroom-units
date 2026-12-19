@@ -143,3 +143,6 @@ body.pointing .tmain .stage :is(h2,.instr,p,li,.g,.lead-item):hover{outline:2px 
 .chips{display:none;gap:8px;flex-wrap:wrap;margin:8px 0 4px}
 .withopts .chips{display:flex}
 body.student .withopts input[data-f]{background:var(--tealL);cursor:default}
+
+/* the open options get a space of their own under the gap's line (nothing is covered) */
+.gapsp{display:inline-block;width:0;vertical-align:top}

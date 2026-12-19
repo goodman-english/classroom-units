@@ -226,7 +226,7 @@
       b.classList.toggle('right', !!keys && keys[f] === b.dataset.v);
     });
     $$('[data-show]', root).forEach(sp => { const b = $('button[data-f="' + sp.dataset.show + '"].sel', root); sp.textContent = b ? b.dataset.w : '\u00a0'; const mk = marks ? marks.f[sp.dataset.show] : undefined; sp.classList.toggle('ok', mk > 0); sp.classList.toggle('no', mk === 0); });
-    $$('.opts.pop', root).forEach(o => { const all = !!keys; o.classList.toggle('all', all); if (all) $$('.optrow.open', o).forEach(r => r.classList.remove('open')); });
+    $$('.opts.pop', root).forEach(o => { const all = !!keys; o.classList.toggle('all', all); if (all) { $$('.optrow.open', o).forEach(r => r.classList.remove('open')); $$('.gapsp', root).forEach(x => x.remove()); } });
     const optsOn = !!((ROLE === 'teacher' ? T.opts : G.opts) || {})[st.id];
     root.classList.toggle('withopts', optsOn);
     if (st.instrOpts) { const ins = $('.instr', root); if (ins) ins.textContent = optsOn ? st.instrOpts : st.instr; }
@@ -339,13 +339,20 @@
         const pk = e.target.closest('.pick[data-show]'), pop = $('.opts.pop', stage);
         if (pop && !pop.classList.contains('all')) {
           const was = $('.optrow.open', pop), row = pk && $('.optrow[data-row="' + pk.dataset.show + '"]', pop);
-          if (was && !e.target.closest('.optrow.open')) was.classList.remove('open');
-          if (row && row !== was && pk.dataset.show !== '0') { const sr = stage.getBoundingClientRect(), pr = pk.getBoundingClientRect(), zz = stage.offsetWidth ? sr.width / stage.offsetWidth : 1; row.style.top = ((pr.bottom - sr.top) / zz + 6) + 'px'; row.classList.add('open'); return; }
+          if (was && !e.target.closest('.optrow.open')) { was.classList.remove('open'); $$('.gapsp', stage).forEach(x => x.remove()); }
+          if (row && row !== was && pk.dataset.show !== '0') {
+            row.classList.add('open');
+            const sp = document.createElement('span'); sp.className = 'gapsp'; pk.closest('.g').after(sp);
+            sp.style.height = (pk.offsetHeight + row.offsetHeight + 22) + 'px';
+            const sr = stage.getBoundingClientRect(), pr = pk.getBoundingClientRect(), zz = stage.offsetWidth ? sr.width / stage.offsetWidth : 1;
+            row.style.top = ((pr.bottom - sr.top) / zz + 8) + 'px';
+            return;
+          }
         }
         const ch = e.target.closest('button[data-pick]');
         if (ch) { if (ch.disabled || S.sub[st.id] || G.ended[st.id]) return; const a2 = (S.ans[st.id] = S.ans[st.id] || {}); a2[ch.dataset.pick] = a2[ch.dataset.pick] === ch.dataset.w ? '' : ch.dataset.w; save('S', S); push(0); fillAll(); return; }
         const b = e.target.closest('button[data-f]'); if (!b || b.disabled) return;
-        const op = b.closest('.optrow.open'); if (op) setTimeout(() => op.classList.remove('open'), 250);
+        const op = b.closest('.optrow.open'); if (op) setTimeout(() => { op.classList.remove('open'); $$('.gapsp', stage).forEach(x => x.remove()); }, 250);
         const a = (S.ans[st.id] = S.ans[st.id] || {}); a[b.dataset.f] = a[b.dataset.f] === b.dataset.v ? '' : b.dataset.v; save('S', S); push(0); fillAll();
       });
     }
