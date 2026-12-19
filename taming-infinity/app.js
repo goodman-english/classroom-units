@@ -359,6 +359,26 @@
   }
   function flash() { document.body.classList.remove('flash'); void document.body.offsetWidth; document.body.classList.add('flash'); window.scrollTo({ top: 0, behavior: 'smooth' }); }
 
+  let notesOpen = false;
+  /* ---------- text size, full screen, keep the screen on ---------- */
+  (function chrome() {
+    const top = $('.top'), net = $('#net'); if (!top) return;
+    let z = +localStorage.getItem('gcu:zoom:' + ROLE) || (ROLE === 'teacher' ? 1.3 : 1);
+    const apply = () => { document.documentElement.style.setProperty('--z', z); localStorage.setItem('gcu:zoom:' + ROLE, z); };
+    apply();
+    const box = document.createElement('span'); box.className = 'ctl';
+    box.innerHTML = '<button type="button" data-z="-1" title="Smaller text">A\u2212</button><button type="button" data-z="1" title="Bigger text">A+</button><button type="button" id="fs" title="Full screen on or off">\u26F6 Full screen</button>';
+    top.insertBefore(box, net);
+    box.onclick = e => {
+      const b = e.target.closest('button'); if (!b) return;
+      if (b.dataset.z) { z = Math.max(.8, Math.min(2.2, Math.round((z + .1 * b.dataset.z) * 10) / 10)); apply(); }
+      else if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen().catch(() => { });
+    };
+    let lock = null;
+    const wake = async () => { try { if ('wakeLock' in navigator && !lock && document.visibilityState === 'visible') { lock = await navigator.wakeLock.request('screen'); lock.addEventListener('release', () => { lock = null; }); } } catch (e) { } };
+    wake(); document.addEventListener('visibilitychange', wake); document.addEventListener('pointerdown', wake);
+  })();
+
   /* ---------- teacher page ---------- */
   function paintTeacher() {
     const st = stageById(viewId), sSt = stageById(T.stage);
@@ -371,23 +391,26 @@
       clock += s.min;
     }
     const hasFields = ['lead', 'gaps', 'mcq', 'kwt', 'claims', 'writing'].includes(st.type);
-    let tools = '<button type="button" class="btn ' + (T.stage === st.id ? '' : 'pri') + '" id="sendHere">' + (T.stage === st.id ? 'The student is on this stage' : 'Send the student here') + '</button>';
-    if (hasFields && st.keys) tools += T.ended[st.id] ? '<button type="button" class="btn" id="resume">Resume task</button>' : '<button type="button" class="btn co" id="endTask">End task · show him the key</button>';
+    let tools = '<button type="button" class="btn ' + (T.stage === st.id ? '' : 'pri') + '" id="sendHere">' + (T.stage === st.id ? 'Student is here' : 'Send student here') + '</button>';
+    if (hasFields && st.keys) tools += T.ended[st.id] ? '<button type="button" class="btn" id="resume">Resume task</button>' : '<button type="button" class="btn co" id="endTask" title="Locks his answers and shows him the key">End task</button>';
     tools += '<button type="button" class="btn" id="focus">Focus here</button>';
-    if (st.transcriptPart) tools += '<label class="sw"><input type="checkbox" id="trOn"' + (T.tr[st.id] ? ' checked' : '') + '> Show him the transcript</label>';
+    if (st.transcriptPart) tools += '<label class="sw"><input type="checkbox" id="trOn"' + (T.tr[st.id] ? ' checked' : '') + '> Transcript</label>';
     if (st.type === 'video') {
-      tools += '<button type="button" class="btn" id="vRestart">Back to the start of this part</button>';
-      if (UNIT.video.parts[st.part].full) tools += '<label class="sw"><input type="checkbox" id="vFull"' + (T.video.full ? ' checked' : '') + '> Play the algebra too</label>';
-      tools += '<label class="sw"><input type="checkbox" id="vFree"' + (T.video.free ? ' checked' : '') + '> Let him control his own video</label>';
+      tools += '<button type="button" class="btn" id="vRestart" title="Back to the start of this part">Restart part</button>';
+      if (UNIT.video.parts[st.part].full) tools += '<label class="sw"><input type="checkbox" id="vFull"' + (T.video.full ? ' checked' : '') + '> With the algebra</label>';
+      tools += '<label class="sw"><input type="checkbox" id="vFree"' + (T.video.free ? ' checked' : '') + '> He controls video</label>';
     }
     const online = Date.now() - rAt < 9000;
     app.innerHTML = '<div class="tgrid"><aside class="tnav"><div class="navh">Stages <span>' + UNIT.stages.reduce((a, s) => a + s.min, 0) + ' min</span></div>' + nav +
       '<div class="navf"><button type="button" class="btn" id="startClock">' + (T.started ? 'Restart the clock' : 'Start the clock') + '</button><button type="button" class="btn" id="saveRes">Save his answers (file)</button><button type="button" class="btn ghost" id="wipe">Clear everything for a new run</button></div></aside>' +
       '<main class="tmain"><div class="tools">' + tools + '<label class="sw view"><input type="checkbox" id="viewAs"' + (viewAs ? ' checked' : '') + '> Student view</label></div>' +
+      '<p class="stuline" id="stu"></p>' + (st.type === 'wordwall' ? '<div class="wwctl">' + wwTeacherHtml(st) + '</div>' : '') +
+      '<details class="tnotes" id="tnotes"' + (notesOpen ? ' open' : '') + '><summary>Teacher notes</summary><p>' + esc(st.notes || '') + '</p>' + (st.type === 'wordwall' ? '<table class="pairs">' + st.pairs.map(p => '<tr><td><b>' + esc(p[0]) + '</b></td><td>' + esc(p[1]) + '</td></tr>').join('') + '</table>' : '') + '</details>' +
       (viewAs
         ? '<div class="asStudent"><p class="asl">This is exactly what the student sees now' + (sSt ? '' : ' (no stage opened yet)') + '</p>' + (sSt ? stageHtml(sSt, 'preview') : '<div class="gate"><h1>' + esc(UNIT.title) + '</h1><p class="sub">' + (R.joined ? 'You are in. Your teacher will open the first task.' : 'Join the Unit') + '</p></div>') + '</div>'
         : stageHtml(st, 'teacher')) +
-      '</main><aside class="tnotes"><h3>Teacher notes</h3><p>' + esc(st.notes || '') + '</p>' + (st.type === 'wordwall' ? wwTeacherHtml(st) : '') + '<h3>The student</h3><p id="stu"></p></aside></div>';
+      '</main></div>';
+    $('#tnotes').ontoggle = e => { notesOpen = e.target.open; };
     showVideo(st.type === 'video' && !viewAs);
     // wiring
     $$('[data-go]').forEach(b => b.onclick = () => { viewId = b.dataset.go; paint(); });
@@ -413,11 +436,10 @@
   }
   function wwTeacherHtml(st) {
     const g = UNIT.wordwall.games || [];
-    return '<h3>Wordwall game</h3>' + (g.length
-      ? '<label>Template he gets:<br><select id="wwPick">' + g.map((x, i) => '<option value="' + i + '"' + (i === T.ww ? ' selected' : '') + '>' + esc(x.label) + '</option>').join('') + '</select></label><p><a target="_blank" rel="noopener" href="' + esc(g[T.ww] ? g[T.ww].url : '#') + '">Open this game yourself</a>' + (UNIT.wordwall.results ? ' · <a target="_blank" rel="noopener" href="' + esc((g[T.ww] && g[T.ww].results) || UNIT.wordwall.results) + '">Wordwall results page</a>' : '') + '</p>'
+    return (g.length
+      ? '<label>Template he gets: <select id="wwPick">' + g.map((x, i) => '<option value="' + i + '"' + (i === T.ww ? ' selected' : '') + '>' + esc(x.label) + '</option>').join('') + '</select></label><p><a target="_blank" rel="noopener" href="' + esc(g[T.ww] ? g[T.ww].url : '#') + '">Open this game yourself</a>' + (UNIT.wordwall.results ? ' · <a target="_blank" rel="noopener" href="' + esc((g[T.ww] && g[T.ww].results) || UNIT.wordwall.results) + '">Wordwall results page</a>' : '') + '</p>'
       : '<p class="warn">No Wordwall game has been set for this Unit yet.</p>') +
-      '<label>His score (type it in): <input id="wwScore" value="' + esc(T.wwScore) + '" size="8"></label>' +
-      '<table class="pairs">' + st.pairs.map(p => '<tr><td><b>' + esc(p[0]) + '</b></td><td>' + esc(p[1]) + '</td></tr>').join('') + '</table>';
+      '<label>His score (type it in): <input id="wwScore" value="' + esc(T.wwScore) + '" size="8"></label>';
   }
   function commit() { save('T', T); push(0); paint(); }
   function saveResults() {
@@ -453,13 +475,13 @@
         const foot = $('[data-foot]', root);
         if (foot && marked(st)) { const m = mark(st); foot.innerHTML = (R.sub[st.id] ? '<span class="tag">He has submitted</span>' : '<span class="tag wait">Not submitted yet</span>') + '<span class="score">Score now: ' + m.got + ' / ' + m.max + '</span>'; }
         else if (foot && ['lead', 'claims', 'writing'].includes(st.type)) foot.innerHTML = T.ended[st.id] ? '' : R.sub[st.id] ? '<span class="tag done">\u2713 He has finished</span>' : '<span class="tag wait">Still writing</span>';
-        const ww = $('[data-ww]', root); if (ww && !ww.innerHTML) ww.innerHTML = '<p class="wait">The student plays the Wordwall game here. Ask him to share this tab in Meet; the template and the score box are on the right.</p>';
+        const ww = $('[data-ww]', root); if (ww && !ww.innerHTML) ww.innerHTML = '<p class="wait">The student plays the Wordwall game here. Ask him to share this tab in Meet; the template and the score box are above.</p>';
         const trBox = $('[data-tr]', root);
         if (trBox && !trBox.innerHTML && st.transcriptPart && !viewAs) trBox.innerHTML = '<details class="tr"><summary>Transcript (yours; he sees it only if you switch it on)</summary><p>' + esc(UNIT.transcripts[st.transcriptPart]) + '</p></details>';
       }
       const stu = $('#stu'); if (stu) {
         const online = Date.now() - rAt < 9000, sv = stageById(R.view);
-        stu.innerHTML = (online ? '<b class="on">Online</b>' : '<b class="off">Not connected</b>') + (R.joined ? '' : ' · has not pressed Join yet') + '<br>On his screen: ' + esc(sv ? sv.nav : 'waiting screen') + '<br>' + esc(studentVideoLine());
+        stu.innerHTML = (online ? '<b class="on">Online</b>' : '<b class="off">Not connected</b>') + (R.joined ? '' : ' · has not pressed Join yet') + ' · On his screen: ' + esc(sv ? sv.nav : 'waiting screen') + (studentVideoLine() ? ' · ' + esc(studentVideoLine()) : '');
       }
     }
   }
@@ -467,7 +489,7 @@
     const up = net.up.filter(Boolean).length, el = $('#net'); if (!el) return;
     const other = ROLE === 'teacher' ? Date.now() - rAt < 9000 : Date.now() - gAt < 9000;
     el.className = 'net ' + (up ? (other ? 'good' : 'half') : 'bad');
-    el.textContent = !up ? 'No connection … trying again' : other ? (ROLE === 'teacher' ? 'Student connected' : 'Connected to your teacher') : (ROLE === 'teacher' ? 'Waiting for the student' : 'Waiting for your teacher');
+    el.textContent = !up ? 'No connection … trying again' : other ? (ROLE === 'teacher' ? 'Student connected' : 'Connected to your teacher') : (ROLE === 'teacher' ? 'Student not connected' : 'Teacher not connected');
     el.title = up + ' of ' + RELAYS.length + ' routes open';
     let bar = $('#twice');
     if (passive && !bar) {
