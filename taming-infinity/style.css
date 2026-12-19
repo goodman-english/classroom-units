@@ -57,7 +57,7 @@ input:read-only,textarea:read-only{background:#F6F9F9}
 .texts{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:16px}.tcard{background:var(--tealL);border-radius:var(--r);padding:14px 16px}.tcard p{margin:0}
 .essay{font-size:19px}.wc{color:var(--muted);margin:6px 0 0}
 .foot{display:flex;gap:14px;align-items:center;flex-wrap:wrap;margin-top:20px}.foot:empty{display:none}
-.tag{font:700 13px Montserrat,system-ui;background:var(--tealL);color:var(--tealD);border-radius:99px;padding:4px 12px}.tag.end{background:var(--coral);color:#fff}.tag.wait{background:#eee;color:var(--muted)}
+.tag{font:700 13px Montserrat,system-ui;background:var(--tealL);color:var(--tealD);border-radius:99px;padding:4px 12px}.tag.end{background:var(--coral);color:#fff}.tag.wait{background:#eee;color:var(--muted)}.tag.done{background:var(--tealD);color:#fff;font-size:15px;padding:7px 16px}
 .score{font:800 18px Montserrat,system-ui;color:var(--tealD)}
 details.tr{margin-top:18px;border:1px solid var(--line);border-radius:var(--r);padding:0 16px;background:var(--page)}details.tr summary{cursor:pointer;font-weight:700;padding:12px 0}details.tr p{margin:0 0 14px;font-size:17px}
 .wait{color:var(--muted);font-style:italic}.warn{color:var(--bad);font-weight:700}

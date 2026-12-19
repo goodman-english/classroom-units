@@ -333,12 +333,16 @@
     const stage = $('.stage', app), ended = !!G.ended[st.id], sub = !!S.sub[st.id], foot = $('[data-foot]', stage), m = G.marks[st.id];
     let fh = '';
     if (ended) fh = '<span class="tag end">Task ended · answers shown</span>';
+    else if (['lead', 'claims', 'writing'].includes(st.type)) fh = sub
+      ? '<span class="tag done">\u2713 Sent to your teacher</span><button type="button" class="btn" id="unsub">Change my answer</button>'
+      : '<button type="button" class="btn pri" id="submit">I have finished</button>';
     else if (st.keysless || !['gaps', 'mcq', 'kwt'].includes(st.type)) fh = '';
     else if (sub) fh = '<span class="tag">Submitted</span>';
     else fh = '<button type="button" class="btn pri" id="submit">Submit my answers</button>';
     if (m && (sub || ended)) fh += '<span class="score">Score: ' + m.got + ' / ' + m.max + '</span>';
     foot.innerHTML = fh;
     const sb = $('#submit', foot); if (sb) sb.onclick = () => { S.sub[st.id] = true; save('S', S); push(0); paint(); };
+    const ub2 = $('#unsub', foot); if (ub2) ub2.onclick = () => { S.sub[st.id] = false; save('S', S); push(0); paint(); };
     const trBox = $('[data-tr]', stage);
     trBox.innerHTML = G.tr[st.id] ? '<details class="tr" open><summary>Transcript</summary><p>' + esc(G.tr[st.id]) + '</p></details>' : '';
     const ww = $('[data-ww]', stage);
@@ -448,6 +452,7 @@
         else fill(root, st, 'teacher', R.ans[st.id], marked(st) && has ? mark(st) : null, st.keys, true);
         const foot = $('[data-foot]', root);
         if (foot && marked(st)) { const m = mark(st); foot.innerHTML = (R.sub[st.id] ? '<span class="tag">He has submitted</span>' : '<span class="tag wait">Not submitted yet</span>') + '<span class="score">Score now: ' + m.got + ' / ' + m.max + '</span>'; }
+        else if (foot && ['lead', 'claims', 'writing'].includes(st.type)) foot.innerHTML = T.ended[st.id] ? '' : R.sub[st.id] ? '<span class="tag done">\u2713 He has finished</span>' : '<span class="tag wait">Still writing</span>';
         const ww = $('[data-ww]', root); if (ww && !ww.innerHTML) ww.innerHTML = '<p class="wait">The student plays the Wordwall game here. Ask him to share this tab in Meet; the template and the score box are on the right.</p>';
         const trBox = $('[data-tr]', root);
         if (trBox && !trBox.innerHTML && st.transcriptPart && !viewAs) trBox.innerHTML = '<details class="tr"><summary>Transcript (yours; he sees it only if you switch it on)</summary><p>' + esc(UNIT.transcripts[st.transcriptPart]) + '</p></details>';
