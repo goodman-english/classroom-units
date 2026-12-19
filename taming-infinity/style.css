@@ -146,3 +146,11 @@ body.student .withopts input[data-f]{background:var(--tealL);cursor:default}
 
 /* the open options get a space of their own under the gap's line (nothing is covered) */
 .gapsp{display:inline-block;width:0;vertical-align:top}
+
+/* batch of 19 Dec, evening notes: top bar on one line (stage and video controls moved out), option pills fit their words */
+.sturow{display:flex;gap:10px 16px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin:0 0 10px}.sturow .stuline{margin:0}
+.stools{display:inline-flex;gap:8px;flex-wrap:wrap}.stools:empty{display:none}.stools .sw{min-height:34px;padding:3px 12px;font-size:13px}
+.vtools{display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:flex-end;margin-bottom:8px}
+.vtools .btn,.vtools .sw{min-height:34px;padding:3px 12px;font-size:13px}.vtools .sw input{width:16px;height:16px}
+.opts.pop .opt{min-width:0}
+@media(max-width:480px){.opts.pop:not(.all) .optrow.open{display:grid;grid-template-columns:max-content repeat(2,minmax(0,max-content));align-items:center}.opts.pop:not(.all) .optrow.open .n{grid-row:span 2}}

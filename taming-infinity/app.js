@@ -240,7 +240,7 @@
 
   /* ---------- the video (each side plays its own copy; the teacher's player leads) ---------- */
   let player = null, ytReady = false, ytWanted = false, blocked = false;
-  const dock = document.createElement('div'); dock.className = 'vdock'; dock.innerHTML = '<div class="vframe"><div id="ytp"></div><div class="vshield" hidden></div></div><div class="vbar"></div>';
+  const dock = document.createElement('div'); dock.className = 'vdock'; dock.innerHTML = '<div class="vtools" hidden></div><div class="vframe"><div id="ytp"></div><div class="vshield" hidden></div></div><div class="vbar"></div>';
   const segsOf = part => { const p = UNIT.video.parts[part]; return (ROLE === 'teacher' ? T.video.full : (G.video || {}).full) && p.full ? p.full : p.segments; };
   function ytLoad() {
     if (ytWanted) return; ytWanted = true;
@@ -434,19 +434,21 @@
     let tools = '<button type="button" class="btn' + (notesOpen ? ' pri' : '') + '" id="notesBtn">Teacher notes</button>';
     if (st.choices) tools += '<label class="sw" title="On: each gap gets three options to choose from instead of typing."><input type="checkbox" id="optsOn"' + ((T.opts || {})[st.id] ? ' checked' : '') + '> Give options</label>';
     if (hasFields && st.keys) tools += T.ended[st.id] ? '<button type="button" class="btn" id="resume">Resume task</button>' : '<button type="button" class="btn co" id="endTask" title="Locks his answers and shows him the key">End task</button>';
-    if (st.transcriptPart) tools += '<label class="sw"><input type="checkbox" id="trOn"' + (T.tr[st.id] ? ' checked' : '') + '> Transcript</label>';
+    let stTools = '', vTools = '';
+    if (st.transcriptPart) stTools += '<label class="sw" title="On: the student sees the transcript of this part under the task."><input type="checkbox" id="trOn"' + (T.tr[st.id] ? ' checked' : '') + '> Show transcript</label>';
     if (st.type === 'video') {
-      tools += '<button type="button" class="btn" id="vRestart" title="Back to the start of this part">Restart part</button>';
-      if (UNIT.video.parts[st.part].full) tools += '<label class="sw"><input type="checkbox" id="vFull"' + (T.video.full ? ' checked' : '') + '> With the algebra</label>';
-      tools += '<label class="sw" title="Off: you play the video and share this tab with sound in the call. On: the video also plays on the student\'s own page, in step with yours."><input type="checkbox" id="vOwn"' + (T.video.own ? ' checked' : '') + '> Student has own copy</label>';
-      if (T.video.own) tools += '<label class="sw"><input type="checkbox" id="vFree"' + (T.video.free ? ' checked' : '') + '> He controls video</label>';
+      vTools += '<button type="button" class="btn" id="vRestart" title="Back to the start of this part">Restart part</button>';
+      if (UNIT.video.parts[st.part].full) vTools += '<label class="sw" title="Off: the page jumps over the algebra passage. On: it plays that passage too."><input type="checkbox" id="vFull"' + (T.video.full ? ' checked' : '') + '> Play the algebra too</label>';
+      vTools += '<label class="sw" title="Off: you play the video and share this tab with sound in the call. On: the video also plays on the student\'s own page, in step with yours."><input type="checkbox" id="vOwn"' + (T.video.own ? ' checked' : '') + '> Student copy</label>';
+      if (T.video.own) vTools += '<label class="sw" title="On: the student starts, stops and rewinds his own copy."><input type="checkbox" id="vFree"' + (T.video.free ? ' checked' : '') + '> Student controls video</label>';
     }
+    const vt = $('.vtools', dock); if (vt) { vt.innerHTML = viewAs ? '' : vTools; vt.hidden = !vTools || viewAs; }
     const online = Date.now() - rAt < 9000;
     app.innerHTML = '<div class="tgrid"><aside class="tnav"><div class="navh">Stages <span>' + UNIT.stages.reduce((a, s) => a + s.min, 0) + ' min</span></div>' + nav +
       '<div class="navf"><button type="button" class="btn" id="startClock">' + (T.started ? 'Restart the clock' : 'Start the clock') + '</button><button type="button" class="btn" id="saveRes">Save his answers (file)</button><button type="button" class="btn ghost" id="wipe" title="Clears the stages, the marks and the answers on this computer">Clear all answers</button></div></aside>' +
       (notesOpen ? '<aside class="tnotes" id="tnotes"><div class="nh"><b>Teacher notes</b><span>Visible only to you</span><button type="button" id="notesX" title="Close the notes">\u2715</button></div><p>' + esc(st.notes || '') + '</p>' + (st.type === 'wordwall' ? '<table class="pairs">' + st.pairs.map(p => '<tr><td><b>' + esc(p[0]) + '</b></td><td>' + esc(p[1]) + '</td></tr>').join('') + '</table>' : '') + '</aside>' : '') +
       '<main class="tmain">' +
-      '<p class="stuline" id="stu"></p>' + (st.type === 'wordwall' ? '<div class="wwctl">' + wwTeacherHtml(st) + '</div>' : '') +
+      '<div class="sturow"><p class="stuline" id="stu"></p><span class="stools">' + stTools + '</span></div>' + (st.type === 'wordwall' ? '<div class="wwctl">' + wwTeacherHtml(st) + '</div>' : '') +
       (viewAs
         ? '<div class="asStudent"><p class="asl">This is exactly what the student sees now' + (sSt ? '' : ' (no stage opened yet)') + '</p>' + (sSt ? stageHtml(sSt, 'preview') : '<div class="gate"><h1>' + esc(UNIT.title) + '</h1><p class="sub">' + (R.joined ? 'You are in. Your teacher will open the first task.' : 'Join the Unit') + '</p></div>') + '</div>'
         : stageHtml(st, 'teacher')) +
@@ -536,6 +538,15 @@
     commit();
   }, true);
 
+  if (ROLE === 'teacher') document.addEventListener('keydown', e => {
+    if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    const a = document.activeElement, tag = a && a.tagName;
+    if (tag === 'INPUT' && a.type !== 'checkbox' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'IFRAME') return;
+    const b = $(e.key === 'ArrowLeft' ? '#stBack' : '#stNext');
+    if (b && !b.disabled) { e.preventDefault(); b.click(); }
+  });
+
   function fillAll() {
     if (ROLE === 'student') {
       const st = stageById(G.stage), root = $('.stage', app); if (!st || !root) return;
@@ -560,6 +571,7 @@
         else if (foot && ['lead', 'claims', 'writing'].includes(st.type)) foot.innerHTML = T.ended[st.id] ? '' : R.sub[st.id] ? '<span class="tag done">\u2713 Submitted</span>' : '<span class="tag wait">Not submitted yet</span>';
         const ww = $('[data-ww]', root); if (ww && !ww.innerHTML) ww.innerHTML = '<p class="wait">The student plays the Wordwall game here. Ask him to share this tab in Meet; the template and the score box are above.</p>';
         const trBox = $('[data-tr]', root);
+        if (trBox && viewAs) { const want = T.tr[st.id] && st.transcriptPart ? '1' : ''; if (trBox.dataset.on !== want) { trBox.dataset.on = want; trBox.innerHTML = want ? '<details class="tr" open><summary>Transcript</summary><p>' + esc(UNIT.transcripts[st.transcriptPart]) + '</p></details>' : ''; } }
         if (trBox && !trBox.innerHTML && st.transcriptPart && !viewAs) trBox.innerHTML = '<details class="tr"><summary>Transcript (yours; he sees it only if you switch it on)</summary><p>' + esc(UNIT.transcripts[st.transcriptPart]) + '</p></details>';
       }
       const stu = $('#stu'); if (stu) {
