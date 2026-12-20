@@ -527,7 +527,16 @@
     } catch (e) { }
   }
   // a few seconds of music made here (no sound files), one piece for each painted look; it follows the student's own tap on Start
+  // the short score of a painted look: a real recording (Pixabay, see "game looks\scores from Pixabay"); if it cannot play, the tones below
+  const SCORES = { daylight: 'looks/score-daylight.mp3', library: 'looks/score-library.mp3', night: 'looks/score-night.mp3' }, scoreEl = {};
+  function scoreLoad(look) { if (ROLE !== 'student' || !SCORES[look] || scoreEl[look]) return; try { const a = new Audio(SCORES[look]); a.preload = 'auto'; a.volume = .8; scoreEl[look] = a; } catch (e) { } }
+  function scoreStop() { for (const a of Object.values(scoreEl)) try { a.pause(); } catch (e) { } }
   function score(look) {
+    if (ROLE !== 'student' || !sndOn()) return;
+    scoreLoad(look); const a = scoreEl[look]; if (!a) return scoreSynth(look);
+    try { scoreStop(); a.currentTime = 0; const p = a.play(); if (p && p.catch) p.catch(() => scoreSynth(look)); } catch (e) { scoreSynth(look); }
+  }
+  function scoreSynth(look) {
     if (ROLE !== 'student' || !sndOn() || !actx) return;
     try {
       if (actx.state === 'suspended') actx.resume();
@@ -673,6 +682,7 @@
     const id = gmId(s), fresh = box._id === id && D.v.length > (box._v || 0) ? D.v.length - 1 : -1, newDef = box._id !== id || box._cur !== D.cur;
     const sentNow = box._id === id && D.fmt === 'match' && D.done && !box._done;
     const look = D.fmt === 'wheel' ? 'goodman' : LOOKS[vd.look] ? vd.look : 'daylight';
+    if (mode === 'student' && s.go === false) scoreLoad(look);
     const opening = mode === 'student' && introId === id && box._intro !== id && Date.now() - introAt < 900; if (opening) box._intro = id;
     box.innerHTML = '<div class="gm look-' + look + (mode === 'preview' ? ' ro' : '') + (s.go === false && !ended ? ' pre' : '') + (opening ? ' opening' : '') + '" data-fmt="' + D.fmt + '">' + (ANIM['fx' + look] ? '<canvas class="gfx" data-art="fx' + look + '" aria-hidden="true"></canvas>' : '') + gmHtml(st, s, vd, D, ended, { fresh, newDef, late, ro: mode === 'preview' }) + '</div>';
     if (mode === 'preview') $$('button', box).forEach(b => { b.disabled = true; });
@@ -701,7 +711,7 @@
   function gmClick(st, b) {      // student: every move is saved, sent and drawn at once
     const vd = (G.gm || {})[st.id], a = b.dataset.g; if (!vd || !GF[vd.fmt]) return;
     if (!actx && sndOn()) { try { actx = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { } }
-    if (a === 'snd') { localStorage.setItem('gcu:snd', sndOn() ? '0' : '1'); gmRefresh(); return; }
+    if (a === 'snd') { localStorage.setItem('gcu:snd', sndOn() ? '0' : '1'); if (!sndOn()) scoreStop(); gmRefresh(); return; }
     if (G.ended[st.id]) return;
     const s = gmEnsure(st, vd), D = gmDerive(st, s, vd), N = D.N;
     if (a === 'again') { S.gm[st.id] = gmNew(s.key, N); S.gm[st.id].go = true; gmSel = null; }
