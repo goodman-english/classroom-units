@@ -247,6 +247,14 @@
     const sx = w * .08, sy = h * .56, R = h * (.5 + .05 * Math.sin(t * .7)), g = c.createRadialGradient(sx, sy, 0, sx, sy, R); g.addColorStop(0, 'rgba(255,236,160,.5)'); g.addColorStop(1, 'rgba(255,236,160,0)'); c.fillStyle = g; c.fillRect(0, 0, w, h);
     for (let i = 0; i < 16; i++) { const x = drift(i, t, 12 + i % 4 * 6, w + 40) - 20, y = (i * 0.29 % 1) * h + 14 * Math.sin(t * .6 + i * 2), r = 2 + i % 3; c.fillStyle = 'rgba(255,255,255,' + (.45 + .3 * Math.sin(t + i)) + ')'; c.beginPath(); c.ellipse(x, y, r * 1.6, r * .7, t * .5 + i, 0, TAU); c.fill(); }
   };
+  ANIM.fxcover = (c, w, h, t) => {       // slow motes of gold and turquoise light
+    c.clearRect(0, 0, w, h); c.globalCompositeOperation = 'lighter';
+    for (let i = 0; i < 44; i++) {
+      const x = drift(i, t, 5 + i % 5 * 3, w + 40) - 20, y = h - drift(i * 7 + 3, t, 3 + i % 4 * 2.5, h + 40) + 20, r = 1.2 + (i % 4) * .8, al = .18 + .5 * Math.pow(Math.abs(Math.sin(t * (.4 + i % 5 * .13) + i * 1.9)), 2);
+      const g = c.createRadialGradient(x, y, 0, x, y, r * 4); g.addColorStop(0, (i % 3 ? 'rgba(255,214,130,' : 'rgba(140,235,240,') + al + ')'); g.addColorStop(1, 'rgba(255,255,255,0)'); c.fillStyle = g; c.beginPath(); c.arc(x, y, r * 4, 0, TAU); c.fill();
+    }
+    c.globalCompositeOperation = 'source-over';
+  };
   const stillArt = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
   function artFrame(ts) {
     $$('canvas[data-art]').forEach(cv => {
@@ -310,7 +318,13 @@
     if (isGame(st)) h += '<div data-gm></div><div data-ww></div>';
     return h;
   }
+  const coverStage = () => UNIT.stages.find(x => x.type === 'cover');
+  function coverHtml(cv, extra) {       // the front cover of the Unit: painted picture, moving light, the title set by the page
+    return '<div class="cvr"><div class="cvimg" style="background-image:url(\'' + esc(cv.img) + '\')"></div><canvas class="cvfx" data-art="' + esc(ANIM[cv.fx] ? cv.fx : 'fxcover') + '" aria-hidden="true"></canvas>' +
+      '<div class="cvtxt"><p class="cvk">Unit \u00b7 ' + esc(UNIT.level) + ' \u00b7 ' + UNIT.minutes + ' minutes</p><h1>' + esc(UNIT.title) + '</h1><p class="cvs">' + esc(UNIT.subtitle) + '</p>' + (extra || '') + '</div><img class="cvlogo" src="goodman-icon-web.png" alt="Goodman"></div>';
+  }
   function stageHtml(st, mode) {
+    if (st.type === 'cover') return '<section class="stage cover" data-stage="' + st.id + '">' + coverHtml(st) + '<div class="foot" data-foot hidden></div><div data-tr hidden></div></section>';
     return '<section class="stage" data-stage="' + st.id + '"><header class="sh"><div><p class="kick">' + esc(st.model || 'Unit · ' + UNIT.title) + '</p><h2>' + esc(st.title) + '</h2><p class="instr">' + esc(st.instr || '') + '</p></div>' +
       (st.art && ANIM[st.art] ? '<figure class="art"><canvas data-art="' + esc(st.art) + '" role="img" aria-label="' + esc(st.artCaption || '') + '"></canvas>' + (st.artCaption ? '<figcaption>' + esc(st.artCaption) + '</figcaption>' : '') + '</figure>' : '') + '</header><div class="body">' + bodyHtml(st, mode) + '</div><div class="foot" data-foot></div><div data-tr></div></section>';
   }
@@ -432,13 +446,13 @@
     wheel: ['Spin the wheel', 'Spin the wheel, then choose the expression that matches the definition.']
   };
   const LOOKS = { daylight: 'Paper landscape', library: 'Magic library', night: 'Night sky', goodman: 'Plain' };
-  const gmCfg = st => { const c = (T.gm || {})[st.id] || {}; return { fmt: st.game ? (c.fmt || 'quiz') : 'ww', n: c.n || 1, look: LOOKS[c.look] ? c.look : 'daylight' }; };
+  const gmCfg = st => { const c = (T.gm || {})[st.id] || {}, fmt = st.game ? (c.fmt || 'quiz') : 'ww'; return { fmt, n: c.n || 1, look: fmt === 'wheel' ? 'goodman' : LOOKS[c.look] ? c.look : 'daylight' }; };   // the wheel is always on the Plain look
   const gmKey = st => st._k || (st._k = st.game.defs.map(d => st.pairs.find(p => p[1] === d)[0]));   // teacher only
   const gmId = s => s.key + ':' + s.u;
   function gmNew(key, N, plain) {
     const order = [...Array(N).keys()];
     if (!plain) for (let i = N - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [order[i], order[j]] = [order[j], order[i]]; }
-    return { key, u: plain ? '0' : Math.random().toString(36).slice(2, 8), order, log: [], ack: 0, place: {}, sent: false, cur: null, rot: 0, landed: true, at: 0 };
+    return { key, u: plain ? '0' : Math.random().toString(36).slice(2, 8), order, log: [], ack: 0, place: {}, sent: false, cur: null, rot: 0, landed: true, at: 0, go: !!plain };   // go: false until the student presses Start
   }
   function gmEnsure(st, vd) {    // student: a fresh round whenever the teacher changes the game or restarts it
     const key = vd.fmt + ':' + vd.n; let s = S.gm[st.id];
@@ -498,12 +512,12 @@
   }
   const hhmm = t => new Date(t).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
   // soft tones made here (no sound files); they only ever follow the student's own click
-  let actx = null, gmSel = null, gmDrag = null, landT = 0;
+  let actx = null, gmSel = null, gmDrag = null, landT = 0, introId = '', introAt = 0;
   const sndOn = () => localStorage.getItem('gcu:snd') !== '0';
   function tone(kind) {
     if (ROLE !== 'student' || !sndOn() || !actx) return;
     try {
-      const seq = kind === 'ok' ? [[660, 0, .12], [880, .11, .2]] : kind === 'no' ? [[220, 0, .16], [185, .14, .24]] : [[523, 0, .12], [659, .12, .12], [784, .24, .3]];
+      const seq = kind === 'ok' ? [[660, 0, .12], [880, .11, .2]] : kind === 'no' ? [[220, 0, .16], [185, .14, .24]] : kind === 'land' ? [[784, 0, .1], [1175, .09, .34]] : [[523, 0, .12], [659, .12, .12], [784, .24, .3]];
       seq.forEach(([f, t, d]) => {
         const os = actx.createOscillator(), g = actx.createGain(), t0 = actx.currentTime + t;
         os.type = kind === 'no' ? 'triangle' : 'sine'; os.frequency.value = f;
@@ -512,20 +526,74 @@
       });
     } catch (e) { }
   }
+  // a few seconds of music made here (no sound files), one piece for each painted look; it follows the student's own tap on Start
+  function score(look) {
+    if (ROLE !== 'student' || !sndOn() || !actx) return;
+    try {
+      if (actx.state === 'suspended') actx.resume();
+      const t0 = actx.currentTime + .05, out = actx.createGain(), dl = actx.createDelay(1), fb = actx.createGain(), lp = actx.createBiquadFilter(), wet = actx.createGain();
+      out.gain.value = .9; dl.delayTime.value = .29; fb.gain.value = .36; lp.type = 'lowpass'; lp.frequency.value = 2600; wet.gain.value = .5;
+      out.connect(actx.destination); out.connect(dl); dl.connect(lp); lp.connect(fb); fb.connect(dl); lp.connect(wet); wet.connect(actx.destination);
+      const nt = (f, t, d, vol, type, att) => {
+        const os = actx.createOscillator(), g = actx.createGain(), a = t0 + t;
+        os.type = type || 'sine'; os.frequency.value = f;
+        g.gain.setValueAtTime(.0001, a); g.gain.exponentialRampToValueAtTime(vol, a + (att || .012)); g.gain.exponentialRampToValueAtTime(.0001, a + d);
+        os.connect(g); g.connect(out); os.start(a); os.stop(a + d + .05);
+      };
+      const bell = (f, t, d, v) => { nt(f, t, d, v); nt(f * 2, t, d * .55, v * .3); nt(f * 3.01, t, d * .3, v * .12); };
+      if (look === 'daylight') {           // bright and playful: a run up the scale that lands on a chord
+        [[523, 0], [659, .16], [784, .32], [880, .48], [784, .64], [1047, .8], [1319, 1.04], [1175, 1.36], [1047, 1.6], [784, 1.84]].forEach(([f, t]) => bell(f, t, .42, .1));
+        [[131, 0, .9], [196, 1.04, .9], [131, 2.2, 1.5]].forEach(([f, t, d]) => nt(f, t, d, .1, 'triangle', .03));
+        [523, 659, 784, 1047].forEach((f, i) => bell(f, 2.2 + i * .035, 1.5, .075));
+      } else if (look === 'library') {     // a slow, slightly mysterious waltz on soft bells
+        [[440, 0], [659, .3], [523, .6], [494, .9], [698, 1.2], [587, 1.5], [415, 1.8], [659, 2.1], [494, 2.4]].forEach(([f, t]) => bell(f, t, .95, .085));
+        [[110, 0, 1], [147, .9, 1], [165, 1.8, 1], [110, 2.7, 1.8]].forEach(([f, t, d]) => nt(f, t, d, .11, 'triangle', .12));
+        [440, 523, 659, 880].forEach((f, i) => bell(f, 2.7 + i * .06, 1.8, .07));
+      } else if (look === 'night') {       // wide and calm: a chord that opens slowly, with a few high sparks
+        [[147, 0], [220, .3], [370, .6], [659, .9]].forEach(([f, t]) => nt(f, t, 3.4 - t, .075, 'sine', .9));
+        [[988, 1.2], [1480, 1.7], [1319, 2.2], [1760, 2.7]].forEach(([f, t]) => bell(f, t, 1.1, .04));
+      }
+    } catch (e) { }
+  }
+  function wheelTicks() {                // the clicks of the wheel as it slows down
+    if (ROLE !== 'student' || !sndOn() || !actx) return;
+    try {
+      const t0 = actx.currentTime, N = 34, T = 3.35;
+      for (let k = 1; k <= N; k++) {
+        const a = t0 + T * (1 - Math.cbrt(1 - k / (N + .6))), os = actx.createOscillator(), g = actx.createGain();
+        os.type = 'square'; os.frequency.value = 1500; g.gain.setValueAtTime(.035, a); g.gain.exponentialRampToValueAtTime(.0001, a + .028);
+        os.connect(g); g.connect(actx.destination); os.start(a); os.stop(a + .04);
+      }
+    } catch (e) { }
+  }
   function wheelSvg(st, s, D) {
-    const N = D.N, P = ['#1FA7A0', '#F2606B', '#5B4BDB', '#F2A93B'], pt2 = (a, r) => (r * Math.sin(a * Math.PI / 180)).toFixed(2) + ' ' + (-r * Math.cos(a * Math.PI / 180)).toFixed(2);
-    let lamps = ''; for (let i = 0; i < 24; i++) lamps += '<circle class="gwlamp' + (i % 2 ? ' b' : '') + '" cx="' + pt2(i * 15, 104).replace(' ', '" cy="') + '" r="2.6"/>';
-    let h = '<svg viewBox="-112 -112 224 224" role="img" aria-label="Wheel with ' + N + ' numbers"><defs><radialGradient id="gwg" cx="35%" cy="28%" r="80%"><stop offset="0" stop-color="#fff" stop-opacity=".38"/><stop offset=".5" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".22"/></radialGradient><linearGradient id="gwr" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FFE29A"/><stop offset=".5" stop-color="#C98B1E"/><stop offset="1" stop-color="#FFD772"/></linearGradient></defs><circle r="110" fill="url(#gwr)"/><circle r="99.5" fill="#22160A"/>' + lamps + '<g class="gwrot" style="transform:rotate(' + s.rot + 'deg)">';
+    const N = D.N, defs = st.game.defs, PAL = ['#1FA7A0', '#E5486D', '#5B4BDB', '#F2A93B', '#2E86E6', '#8E5BD9'], seg = 360 / N, rad = a => a * Math.PI / 180;
+    const pt2 = (a, r) => (r * Math.sin(rad(a))).toFixed(2) + ' ' + (-r * Math.cos(rad(a))).toFixed(2);
+    const fs = N <= 8 ? 11 : N <= 10 ? 10 : N <= 12 ? 9 : N <= 16 ? 7.6 : 6.6, lh = fs * 1.14, cw = fs * .5, r1 = 192, tn = Math.tan(rad(seg / 2));
+    const startAt = y => Math.max(42, (Math.abs(y) + fs * .62) / tn + 4), cap = y => Math.max(6, Math.floor((r1 - startAt(y)) / cw));
+    const wrap = txt => {                 // one, two or three lines, each as long as the slice allows at that place
+      for (let L = 1; L <= 3; L++) {
+        const ys = L === 1 ? [0] : L === 2 ? [-lh / 2, lh / 2] : [-lh, 0, lh], lines = ys.map(() => ''), words = txt.split(' '); let i = 0, w = 0;
+        for (; w < words.length; w++) { while (i < L && (lines[i] ? lines[i] + ' ' + words[w] : words[w]).length > cap(ys[i])) i++; if (i >= L) break; lines[i] = lines[i] ? lines[i] + ' ' + words[w] : words[w]; }
+        if (w >= words.length || L === 3) { if (w < words.length) lines[L - 1] = lines[L - 1].slice(0, cap(ys[L - 1]) - 1).replace(/\s+\S*$/, '') + '\u2026'; return lines.map((t, k) => [t, ys[k]]).filter(x => x[0]); }
+      }
+    };
+    let lamps = ''; for (let i = 0; i < 32; i++) lamps += '<circle class="gwlamp' + (i % 2 ? ' b' : '') + '" cx="' + pt2(i * 11.25, 209).replace(' ', '" cy="') + '" r="3.4"/>';
+    const hit = s.cur !== null && s.landed ? s.cur : null;
+    let h = '<svg viewBox="-224 -224 448 448" role="img" aria-label="Wheel with ' + N + ' clues"><defs><radialGradient id="gwg" cx="35%" cy="28%" r="80%"><stop offset="0" stop-color="#fff" stop-opacity=".3"/><stop offset=".5" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".2"/></radialGradient><linearGradient id="gwr" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FFE29A"/><stop offset=".5" stop-color="#C98B1E"/><stop offset="1" stop-color="#FFD772"/></linearGradient></defs><circle r="221" fill="url(#gwr)"/><circle r="201" fill="#22160A"/>' + lamps + '<g class="gwrot' + (hit !== null ? ' landed' : '') + '" style="transform:rotate(' + s.rot + 'deg)">';
     for (let j = 0; j < N; j++) {
-      const a0 = j * 360 / N, a1 = (j + 1) * 360 / N, d = s.order[j], r = D.res[d], used = r !== undefined;
-      h += '<path d="M0 0L' + pt2(a0, 98) + 'A98 98 0 0 1 ' + pt2(a1, 98) + 'Z" fill="' + (used ? (r ? '#CFE9D8' : '#F3D3CE') : P[j % 4 === 0 && j === N - 1 ? 2 : j % 4]) + '" stroke="#fff" stroke-width="1.2"/>' +
-        '<text x="' + pt2((a0 + a1) / 2, 74).replace(' ', '" y="') + '" text-anchor="middle" dominant-baseline="central" font-family="Montserrat,system-ui" font-weight="800" font-size="' + (used ? 13 : 16) + '" fill="' + (used ? (r ? '#1F8A4C' : '#B42318') : '#fff') + '">' + (used ? (r ? '\u2713' : '\u2717') : j + 1) + '</text>';
+      const a0 = j * seg, a1 = (j + 1) * seg, d = s.order[j], r = D.res[d], used = r !== undefined, mid = (a0 + a1) / 2;
+      h += '<g class="gws' + (d === hit ? ' hit' : '') + (used ? ' used' : '') + '"><path d="M0 0L' + pt2(a0, 197) + 'A197 197 0 0 1 ' + pt2(a1, 197) + 'Z" fill="' + (used ? (r ? '#CFE9D8' : '#F3D3CE') : PAL[j === N - 1 && j % 6 === 0 ? 3 : j % 6]) + '" stroke="#fff" stroke-width="1.6"/>' +
+        '<g transform="rotate(' + (mid - 90).toFixed(2) + ')" font-family="\'Segoe UI\',Roboto,Arial,sans-serif" font-weight="700" font-size="' + fs + '" fill="' + (used ? (r ? '#1F6B3E' : '#8E2A20') : '#fff') + '">' +
+        wrap(defs[d]).map(([t, y]) => '<text x="' + startAt(y).toFixed(1) + '" y="' + y.toFixed(1) + '" dominant-baseline="central">' + esc(t) + '</text>').join('') +
+        (used ? '<text x="30" y="0" text-anchor="middle" dominant-baseline="central" font-size="15" font-weight="800">' + (r ? '\u2713' : '\u2717') + '</text>' : '') + '</g></g>';
     }
-    return h + '</g><circle r="98" fill="url(#gwg)" pointer-events="none"/><circle r="15" fill="url(#gwr)"/><circle r="9" fill="#fff"/></svg>';
+    return h + '</g><circle r="197" fill="url(#gwg)" pointer-events="none"/><circle r="20" fill="url(#gwr)"/><circle r="12" fill="#fff"/></svg>';
   }
   // the student's game screen (also drawn, switched off, in the teacher's "Student view")
   function gmHtml(st, s, vd, D, ended, x) {
     const fmt = D.fmt, N = D.N, defs = st.game.defs, k = (vd && vd.k) || {};
+    if (s.go === false && !ended) return '<div class="gopen"><p class="go1">' + GF[fmt][0] + '</p><p class="go2">' + GF[fmt][1] + '</p><button type="button" class="btn pri big gstart" data-g="start">Start playing</button><p class="go3">Good luck!</p><button type="button" class="gsnd" data-g="snd" title="Sound on or off">Sound: ' + (sndOn() ? 'on' : 'off') + '</button></div>';
     const curD = fmt === 'quiz' ? (s.ack < N ? s.order[s.ack] : null) : fmt === 'wheel' ? s.cur : D.cur;
     const dots = (fmt === 'match' ? defs.map((_, i) => D.res[i] === 1 ? 'ok' : D.res[i] === 0 ? 'no' : s.place[i] ? 'cur' : '') : s.order.map(d => D.res[d] === 1 ? 'ok' : D.res[d] === 0 ? 'no' : d === curD ? 'cur' : '')).map(c => '<i class="' + c + '"></i>').join('');
     const head = mid => '<div class="gmh"><b class="gmt">' + GF[fmt][0] + '</b><span class="gmp">' + mid + '</span><span class="gdots" aria-hidden="true">' + dots + '</span><span class="gms">Score ' + D.got + ' / ' + N + '</span><button type="button" class="gsnd" data-g="snd" title="Sound on or off">Sound: ' + (sndOn() ? 'on' : 'off') + '</button></div>';
@@ -546,7 +614,7 @@
     if (fmt === 'find') {
       if (ended || D.done) return head('Finished') + summary();
       const solved = {}, last = s.log[s.log.length - 1]; s.log.forEach(([d, w], i) => { if (D.v[i] === 1) solved[w] = 1; });
-      return head(D.left.length + ' to go') + '<p class="gmi">' + GF.find[1] + '</p><div class="gband"><p class="gdef' + (x.newDef ? ' in' : '') + '">' + esc(defs[D.cur]) + '</p><span class="glives" title="Lives left: ' + D.lives + '">' + '\u2665'.repeat(D.lives) + '<i>' + '\u2665'.repeat(3 - D.lives) + '</i></span></div>' +
+      return head(D.left.length + ' to go') + '<p class="gmi">' + GF.find[1] + '</p><div class="gband"><p class="gdef' + (x.newDef ? ' in' : '') + '">' + esc(defs[D.cur]) + '</p><span class="glives" title="Lives left: ' + D.lives + '"><small>Lives</small>' + '\u2665'.repeat(D.lives) + '<i>' + '\u2665'.repeat(3 - D.lives) + '</i></span></div>' +
         (D.pending ? '<p class="gwait">' + wait + '</p>' : '') + '<div class="gtiles">' + st.game.words.map(w => solved[w]
           ? '<button type="button" class="gtile gone" disabled>\u2713 ' + esc(w) + '</button>'
           : '<button type="button" class="gtile' + (D.pending && last[1] === w ? ' wait' : '') + (x.fresh >= 0 && !D.v[x.fresh] && s.log[x.fresh][1] === w ? ' bad' : '') + '" data-g="tile" data-w="' + esc(w) + '"' + (D.pending ? ' disabled' : '') + '>' + esc(w) + '</button>').join('') + '</div>';
@@ -565,7 +633,7 @@
       const left = N - Object.keys(D.tries).length;
       return head(left + ' to go') + '<p class="gmi">' + GF.wheel[1] + '</p><div class="gwheel"><div class="gwl"><div class="gwbox"><i class="gwptr"></i>' + wheelSvg(st, s, D) + '</div>' +
         (s.cur === null ? '<button type="button" class="btn pri big" data-g="spin">Spin</button>' : '') + '</div><div class="gwr">' +
-        (s.cur === null ? '<p class="gwmsg">Spin the wheel to get a definition.</p>' : !s.landed ? '<p class="gwmsg">\u2026</p>' : qpanel(s.cur, D.done ? 'next' : 'spin', D.done ? 'See my score' : 'Spin again')) + '</div></div>';
+        (s.cur === null ? '<p class="gwmsg">Spin the wheel. The clue it stops on is yours.</p>' : !s.landed ? '<p class="gwmsg">\u2026</p>' : qpanel(s.cur, D.done ? 'next' : 'spin', D.done ? 'See my score' : 'Spin again')) + '</div></div>';
     }
     return '';
   }
@@ -574,7 +642,8 @@
     const c = gmCfg(st), s = gmLive(st), K = gmKey(st), defs = st.game.defs, N = defs.length, D = s ? gmDerive(st, s, gmVerdict(st, s)) : null;
     let h = '<div class="gboard"><div class="gbh"><b>' + GF[c.fmt][0] + '</b>';
     if (!s) h += '<span>The student has not opened this game yet.</span>';
-    else h += '<span>' + (c.fmt === 'match' ? D.placed + ' of ' + N + ' placed \u00b7 ' + (s.sent ? 'sent' : 'not sent yet') : c.fmt === 'find' ? D.right + ' of ' + N + ' matched \u00b7 lives left: ' + D.lives : Object.keys(D.tries).length + ' of ' + N + ' answered') + '</span>' +
+    else if (s.go === false) h += '<span>The student is on the opening screen: he has not pressed \u201cStart playing\u201d yet.</span>';
+    if (s && s.go !== false) h += '<span>' + (c.fmt === 'match' ? D.placed + ' of ' + N + ' placed \u00b7 ' + (s.sent ? 'sent' : 'not sent yet') : c.fmt === 'find' ? D.right + ' of ' + N + ' matched \u00b7 lives left: ' + D.lives : Object.keys(D.tries).length + ' of ' + N + ' answered') + '</span>' +
       (c.fmt === 'match' && !s.sent ? '' : '<span class="gok">' + D.right + ' right</span><span class="gno">' + D.wrong + ' wrong</span>') + (D.done ? '<span class="tag end">round finished</span>' : '') + '<span class="score">Score now: ' + D.got + ' / ' + N + '</span>';
     h += '</div><table class="gbt"><thead><tr><th></th><th>Definition</th><th>Key</th><th>The student\u2019s answer</th></tr></thead><tbody>';
     for (const p of st.pairs) {
@@ -603,8 +672,9 @@
     if (box._sig === sig) return;
     const id = gmId(s), fresh = box._id === id && D.v.length > (box._v || 0) ? D.v.length - 1 : -1, newDef = box._id !== id || box._cur !== D.cur;
     const sentNow = box._id === id && D.fmt === 'match' && D.done && !box._done;
-    const look = LOOKS[vd.look] ? vd.look : 'daylight';
-    box.innerHTML = '<div class="gm look-' + look + (mode === 'preview' ? ' ro' : '') + '" data-fmt="' + D.fmt + '">' + (ANIM['fx' + look] ? '<canvas class="gfx" data-art="fx' + look + '" aria-hidden="true"></canvas>' : '') + gmHtml(st, s, vd, D, ended, { fresh, newDef, late, ro: mode === 'preview' }) + '</div>';
+    const look = D.fmt === 'wheel' ? 'goodman' : LOOKS[vd.look] ? vd.look : 'daylight';
+    const opening = mode === 'student' && introId === id && box._intro !== id && Date.now() - introAt < 900; if (opening) box._intro = id;
+    box.innerHTML = '<div class="gm look-' + look + (mode === 'preview' ? ' ro' : '') + (s.go === false && !ended ? ' pre' : '') + (opening ? ' opening' : '') + '" data-fmt="' + D.fmt + '">' + (ANIM['fx' + look] ? '<canvas class="gfx" data-art="fx' + look + '" aria-hidden="true"></canvas>' : '') + gmHtml(st, s, vd, D, ended, { fresh, newDef, late, ro: mode === 'preview' }) + '</div>';
     if (mode === 'preview') $$('button', box).forEach(b => { b.disabled = true; });
     const g = $('.gwrot', box);
     if (g && box._id === id && box._rot !== undefined && s.rot > box._rot) {
@@ -622,7 +692,7 @@
       }
       if (fin) box._fin = id; else box._seenLive = id;
       if (D.fmt === 'wheel' && s.cur !== null && !s.landed) {     // the definition appears when the wheel has stopped
-        clearTimeout(landT); landT = setTimeout(() => { const s2 = S.gm[st.id]; if (s2 && gmId(s2) === id && !s2.landed) { s2.landed = true; save('S', S); push(0); gmRefresh(); } }, Math.max(200, 3700 - (Date.now() - (s.at || 0))));
+        clearTimeout(landT); landT = setTimeout(() => { const s2 = S.gm[st.id]; if (s2 && gmId(s2) === id && !s2.landed) { s2.landed = true; save('S', S); push(0); tone('land'); gmRefresh(); } }, Math.max(200, 3700 - (Date.now() - (s.at || 0))));
       }
     }
   }
@@ -634,14 +704,15 @@
     if (a === 'snd') { localStorage.setItem('gcu:snd', sndOn() ? '0' : '1'); gmRefresh(); return; }
     if (G.ended[st.id]) return;
     const s = gmEnsure(st, vd), D = gmDerive(st, s, vd), N = D.N;
-    if (a === 'again') { S.gm[st.id] = gmNew(s.key, N); gmSel = null; }
+    if (a === 'again') { S.gm[st.id] = gmNew(s.key, N); S.gm[st.id].go = true; gmSel = null; }
+    else if (a === 'start') { if (s.go !== false) return; s.go = true; introId = gmId(s); introAt = Date.now(); score(D.fmt === 'wheel' ? 'goodman' : vd.look); }
     else if (a === 'opt') { const d = +b.dataset.d; if (D.tries[d] || D.pending) return; s.log.push([d, b.dataset.w]); s.at = Date.now(); }
     else if (a === 'next') { if (D.fmt === 'quiz') { if (s.log.length > s.ack && !D.pending) s.ack++; } else s.cur = null; }
     else if (a === 'spin') {
       if (D.pending || (s.cur !== null && !D.tries[s.cur])) return;
       const open = s.order.map((d, j) => D.tries[d] ? -1 : j).filter(j => j >= 0); if (!open.length) { s.cur = null; } else {
         const j = open[Math.floor(Math.random() * open.length)], centre = (j + .5) * 360 / N + (Math.random() - .5) * (360 / N) * .6;
-        s.rot = s.rot + 1440 + (((-centre - s.rot) % 360) + 360) % 360; s.cur = s.order[j]; s.landed = false; s.at = Date.now();
+        s.rot = s.rot + 1440 + (((90 - centre - s.rot) % 360) + 360) % 360; s.cur = s.order[j]; s.landed = false; s.at = Date.now(); wheelTicks();   // the pointer is on the right
       }
     }
     else if (a === 'tile' && D.fmt === 'find') { if (D.pending || D.done || D.cur === null) return; s.log.push([D.cur, b.dataset.w]); s.at = Date.now(); }
@@ -668,13 +739,17 @@
     const st = stageById(G.stage);
     if (!S.joined) {
       showVideo(false);
-      app.innerHTML = '<div class="gate"><img src="goodman-icon-web.png" alt="" class="mascot"><p class="kick">Unit · ' + esc(UNIT.level) + ' · ' + UNIT.minutes + ' minutes</p><h1>' + esc(UNIT.title) + '</h1><p class="sub">' + esc(UNIT.subtitle) + '</p><button class="btn pri big" id="join">Join the Unit</button><p class="small">Your teacher can see what you type on this page while the lesson is on.</p></div>';
+const cv0 = coverStage();
+      app.innerHTML = cv0 ? '<section class="stage cover">' + coverHtml(cv0, '<p class="cvgo"><button class="btn pri big" id="join">Join the Unit</button></p><p class="cvsmall">Your teacher can see what you type on this page while the lesson is on.</p>') + '</section>'
+        : '<div class="gate"><img src="goodman-icon-web.png" alt="" class="mascot"><p class="kick">Unit · ' + esc(UNIT.level) + ' · ' + UNIT.minutes + ' minutes</p><h1>' + esc(UNIT.title) + '</h1><p class="sub">' + esc(UNIT.subtitle) + '</p><button class="btn pri big" id="join">Join the Unit</button><p class="small">Your teacher can see what you type on this page while the lesson is on.</p></div>';
       $('#join').onclick = () => { S.joined = true; save('S', S); ytLoad(); push(); paint(); };
       return;
     }
     if (!st) {
       showVideo(false);
-      app.innerHTML = '<div class="gate"><img src="goodman-icon-web.png" alt="" class="mascot"><h1>' + esc(UNIT.title) + '</h1><p class="sub">You are in. Your teacher will open the first task.</p></div>'; return;
+const cv1 = coverStage();
+      app.innerHTML = cv1 ? '<section class="stage cover">' + coverHtml(cv1, '<p class="cvsmall cvin">You are in. Your teacher will open the first task.</p>') + '</section>'
+        : '<div class="gate"><img src="goodman-icon-web.png" alt="" class="mascot"><h1>' + esc(UNIT.title) + '</h1><p class="sub">You are in. Your teacher will open the first task.</p></div>'; return;
     }
     const cur = $('.stage', app);
     if (!cur || cur.dataset.stage !== st.id) {
@@ -731,7 +806,7 @@
       const want = own ? 'own' : url ? url + '|' + G.ww.embed : '';
       if (ww.dataset.cur !== want) {
         ww.dataset.cur = want;
-        ww.innerHTML = own ? '' : !url ? '<p class="wait">Your teacher is choosing the game …</p>'
+        ww.innerHTML = own ? '' : !url ? '<p class="wait">The game is coming …</p>'
           : '<p class="gmi">Share this tab in the call so that your teacher can watch.</p>' + (G.ww.embed ? '<iframe class="wwf" src="' + esc(url) + '" allow="fullscreen" allowfullscreen></iframe>' : '') + '<p><a class="btn ' + (G.ww.embed ? '' : 'pri big') + '" target="_blank" rel="noopener" href="' + esc(url) + '">Open the game in a new tab</a></p>';
       }
     }
@@ -789,9 +864,9 @@
     let stTools = '', vTools = '';
     if (st.transcriptPart) stTools += '<label class="sw" title="On: the student sees the transcript of this part under the task."><input type="checkbox" id="trOn"' + (T.tr[st.id] ? ' checked' : '') + '> Show transcript</label>';
     if (st.type === 'video') {
-      vTools += '<button type="button" class="btn" id="vRestart" title="Back to the start of this part">Restart part</button>';
+      vTools += '<button type="button" class="btn" id="vRestart" title="Back to the start of this part of the video">Restart this part</button>';
       if (UNIT.video.parts[st.part].full) vTools += '<label class="sw" title="Off: the page jumps over the algebra passage. On: it plays that passage too."><input type="checkbox" id="vFull"' + (T.video.full ? ' checked' : '') + '> Play the algebra too</label>';
-      vTools += '<label class="sw" title="Off: you play the video and share this tab with sound in the call. On: the video also plays on the student\'s own page, in step with yours."><input type="checkbox" id="vOwn"' + (T.video.own ? ' checked' : '') + '> Student copy</label>';
+      vTools += '<label class="sw" title="Off: you play the video and share this tab with sound in the call. On: the video also plays on the student\'s own page, in step with yours."><input type="checkbox" id="vOwn"' + (T.video.own ? ' checked' : '') + '> Student has own copy</label>';
       if (T.video.own) vTools += '<label class="sw" title="On: the student starts, stops and rewinds his own copy."><input type="checkbox" id="vFree"' + (T.video.free ? ' checked' : '') + '> Student controls video</label>';
     }
     const vt = $('.vtools', dock); if (vt) { vt.innerHTML = viewAs ? '' : vTools; vt.hidden = !vTools || viewAs; }
@@ -835,7 +910,7 @@
       const f = b.parentElement.dataset.adj, cur = mark(st).f[f], nx = Math.max(0, Math.min(st.marksEach || 1, cur + (+b.dataset.d)));
       (T.adj[st.id] = T.adj[st.id] || {})[f] = nx; commit();
     });
-    const gcf = () => (T.gm[st.id] = T.gm[st.id] || gmCfg(st));
+    const gcf = () => (T.gm[st.id] = T.gm[st.id] || (c => ({ fmt: c.fmt, n: c.n }))(gmCfg(st)));
     const wsel = $('#gmFmt'); if (wsel) wsel.onchange = () => { const v = wsel.value, c = gcf(); if (v.slice(0, 2) === 'ww') { T.ww = +v.slice(2); c.fmt = 'ww'; } else c.fmt = v; commit(); };
     const glk = $('#gmLook'); if (glk) glk.onchange = () => { gcf().look = glk.value; commit(); };
     const grs = $('#gmRestart'); if (grs) grs.onclick = () => { const c = gcf(); c.n = (c.n || 1) + 1; delete T.ended[st.id]; commit(); };
@@ -847,7 +922,7 @@
     const opt = (v, l) => '<option value="' + v + '"' + (v === cur ? ' selected' : '') + '>' + esc(l) + '</option>';
     let h = '<label>Game: <select id="gmFmt">' + (st.game ? '<optgroup label="Our own games (you see every answer)">' + Object.keys(GF).map(k => opt(k, GF[k][0])).join('') + '</optgroup>' : '') +
       (g.length ? '<optgroup label="Wordwall (reward round)">' + g.map((x, i) => opt('ww' + i, 'Wordwall: ' + x.label)).join('') + '</optgroup>' : '') + '</select></label>';
-    if (c.fmt !== 'ww') return h + '<label>Look: <select id="gmLook">' + Object.keys(LOOKS).map(k => '<option value="' + k + '"' + (k === c.look ? ' selected' : '') + '>' + LOOKS[k] + '</option>').join('') + '</select></label>' +
+    if (c.fmt !== 'ww') return h + (c.fmt === 'wheel' ? '<span class="lookfix" title="The painted looks clash with the wheel, so it always uses Plain.">Look: Plain (fixed for the wheel)</span>' : '<label>Look: <select id="gmLook">' + Object.keys(LOOKS).map(k => '<option value="' + k + '"' + (k === c.look ? ' selected' : '') + '>' + LOOKS[k] + '</option>').join('') + '</select></label>') +
       '<button type="button" class="btn" id="gmRestart" title="Gives the student a fresh round of this game. Finished rounds stay in the list and in the saved file.">Restart game</button>';
     return h + (g.length
       ? '<p><a target="_blank" rel="noopener" href="' + esc(g[T.ww] ? g[T.ww].url : '#') + '">Open this game yourself</a>' + (UNIT.wordwall.results ? ' · <a target="_blank" rel="noopener" href="' + esc((g[T.ww] && g[T.ww].results) || UNIT.wordwall.results) + '">Wordwall results page</a>' : '') + '</p>'
