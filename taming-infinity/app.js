@@ -6,6 +6,9 @@
 (async function () {
   'use strict';
   const ROLE = window.ROLE;
+  // the version of these files (the ?v=N of this script). The teacher page tells it to the student page, and a student page
+  // that runs older files loads the new ones by itself, once.
+  const VER = (() => { try { return +new URL(document.currentScript.src).searchParams.get('v') || 0; } catch (e) { return 0; } })();
   const H = new URLSearchParams(location.hash.slice(1));
   const Q = new URLSearchParams(location.search);
   const room = H.get('r'), kRoom = H.get('k'), kTeach = H.get('t');
@@ -109,7 +112,7 @@
   }
   const marked = st => st.keys && st.type !== 'lead';
   function teacherSnap() {
-    const o = { type: 't', stage: T.stage, ended: T.ended, reopen: T.reopen, focus: T.focus, video: T.video, marks: {}, keys: {}, trOn: Object.keys(T.tr).filter(k => T.tr[k]), ww: null, wipe: T.wipe || 0, point: T.point || null, opts: T.opts || {} };
+    const o = { type: 't', ver: VER, stage: T.stage, ended: T.ended, reopen: T.reopen, focus: T.focus, video: T.video, marks: {}, keys: {}, trOn: Object.keys(T.tr).filter(k => T.tr[k]), ww: null, wipe: T.wipe || 0, point: T.point || null, opts: T.opts || {} };
     for (const st of UNIT.stages) {
       if (marked(st) && (R.sub[st.id] || T.ended[st.id])) o.marks[st.id] = mark(st);
       if (st.keys && T.ended[st.id]) { o.keys[st.id] = {}; for (const [f, acc] of Object.entries(st.keys)) o.keys[st.id][f] = acc[0]; }
@@ -138,6 +141,7 @@
     }
     if (ROLE === 'student' && m.type === 'tr') { Object.assign(G.tr, m.tr); paint(); }
     if (ROLE === 'student' && m.type === 't') {
+      if (m.ver && VER && m.ver > VER) { let done = ''; try { done = sessionStorage.getItem('gcu:upd'); sessionStorage.setItem('gcu:upd', String(m.ver)); } catch (e) { done = String(m.ver); } if (done !== String(m.ver)) { location.replace(location.pathname + '?u=' + m.ver + location.hash); return; } }
       const before = sig();
       const tr = G.tr; G = m; G.tr = {}; (m.trOn || []).forEach(k => { if (tr[k]) G.tr[k] = tr[k]; });
       gAt = Date.now();
