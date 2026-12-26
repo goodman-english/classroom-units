@@ -676,7 +676,7 @@
   const fmtOk = f => !!GF[f] && (f !== 'roulette' || CASINO) && (f !== 'bet' || CARDS);
   const isWh = f => f === 'wheel' || f === 'roulette', isQ = f => f === 'quiz' || f === 'show' || f === 'bet', isShow = f => f === 'show' || f === 'bet';
   const LOOKS = { daylight: 'Paper landscape', library: 'Magic library', night: 'Night sky', plain: 'Plain', studio: 'TV game show', comic: 'Retro comic', cards: 'Playing cards' };
-  const looksFor = fmt => (fmt === 'show' ? ['studio', 'comic', 'cards'] : fmt === 'bet' ? ['cards', 'studio', 'comic'] : ['daylight', 'library', 'night', 'plain', 'studio', 'comic', 'cards']).filter(k => k !== 'cards' || CARDS);
+  const looksFor = fmt => (fmt === 'show' ? ['studio', 'comic'] : fmt === 'bet' ? ['cards', 'studio', 'comic'] : ['daylight', 'library', 'night', 'plain', 'studio', 'comic', 'cards']).filter(k => k !== 'cards' || CARDS);
   const lookOf = (fmt, look) => fmt === 'wheel' ? 'plain' : fmt === 'roulette' ? 'casino' : looksFor(fmt).includes(look) ? look : looksFor(fmt)[0];
   const gmCfg = st => { const c = (T.gm || {})[st.id] || {}; let fmt = st.game ? (c.fmt || 'quiz') : 'ww'; if (fmt === 'roulette' && !CASINO) fmt = 'wheel'; if (fmt === 'bet' && !CARDS) fmt = 'show'; return { fmt, n: c.n || 1, look: lookOf(fmt, c.look), bonus: c.bonus !== false }; };   // the wheel is always on the Plain look
   const gmKey = st => st._k || (st._k = st.game.defs.map(d => st.pairs.find(p => p[1] === d)[0]));   // teacher only
