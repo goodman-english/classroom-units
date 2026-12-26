@@ -69,7 +69,13 @@
   const RELAYS = ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt', 'wss://test.mosquitto.org:8081/mqtt'];
   const topicOut = 'gcu1/' + room + '/' + (ROLE === 'teacher' ? 't' : 's');
   const topicIn = 'gcu1/' + room + '/' + (ROLE === 'teacher' ? 's' : 't');
-  const net = { c: [], up: RELAYS.map(() => false), lastIn: 0, lastOut: 0 };
+  const net = { c: [], up: RELAYS.map(() => false), heard: RELAYS.map(() => 0), lastIn: 0, inAt: 0, lastOut: 0, away: 0 };
+  // a steady clock. Browsers slow the timers of a page that is in the background down to one a minute, so the other side would think
+  // that this page has gone; a small worker keeps the time instead
+  function steady(fn, ms) {
+    try { const u = URL.createObjectURL(new Blob(['setInterval(() => postMessage(0), ' + ms + ')'], { type: 'text/javascript' })), w = new Worker(u); w.onmessage = fn; w.onerror = () => { w.terminate(); setInterval(fn, ms); }; }
+    catch (e) { setInterval(fn, ms); }
+  }
   // only one teacher page may lead: if the teacher link is open twice, the page opened last leads and the other one goes quiet
   const INST = Math.random().toString(36).slice(2); let born = Date.now(), passive = false;
   function netStart() {
@@ -79,27 +85,37 @@
       ch.onmessage = async e => { const d = e.data || {}; if (d.t === topicIn || (ROLE === 'teacher' && d.t === topicOut)) { let m; try { m = await open(d.body); } catch (x) { return; } netIn(m); } };
       paintStatus(); push(); return;
     }
-    RELAYS.forEach((url, i) => {
-      let c;
-      try { c = mqtt.connect(url, { clientId: 'gcu_' + Math.random().toString(36).slice(2, 12), keepalive: 20, reconnectPeriod: 2500, connectTimeout: 9000, clean: true }); } catch (e) { return; }
-      net.c[i] = c;
-      c.on('connect', () => { net.up[i] = true; c.subscribe(topicIn); if (ROLE === 'teacher') c.subscribe(topicOut); paintStatus(); push(); });
-      c.on('close', () => { net.up[i] = false; paintStatus(); });
-      c.on('error', () => { });
-      c.on('message', async (t, payload) => {
-        let m; try { m = await open(payload.toString()); } catch (e) { return; }
-        netIn(m);
-      });
+    RELAYS.forEach((u, i) => link(i));
+    // a phone that was asleep or changed from wifi to mobile data holds dead connections that still look open: open new ones at once
+    const back = () => { if (document.visibilityState === 'visible') { net.away = 0; relink(5000); push(0); } };
+    document.addEventListener('visibilitychange', back); window.addEventListener('pageshow', e => { if (e.persisted) back(); });
+    window.addEventListener('online', () => relink(0));
+  }
+  function link(i) {
+    let c; const old = net.c[i]; net.up[i] = false; net.heard[i] = Date.now();
+    if (old) try { old.end(true); } catch (e) { }
+    try { c = mqtt.connect(RELAYS[i], { clientId: 'gcu_' + Math.random().toString(36).slice(2, 12), keepalive: 20, reconnectPeriod: 2500, connectTimeout: 9000, clean: true }); } catch (e) { return; }
+    net.c[i] = c; const mine = () => net.c[i] === c;
+    // every page also listens to its own messages: the echo proves that the connection is alive
+    c.on('connect', () => { if (!mine()) return; net.up[i] = true; net.heard[i] = Date.now(); c.subscribe([topicIn, topicOut], () => push(0)); paintStatus(); });
+    c.on('close', () => { if (mine()) { net.up[i] = false; paintStatus(); } });
+    c.on('error', () => { });
+    c.on('message', async (t, payload) => {
+      if (!mine()) return; net.heard[i] = Date.now();
+      let m; try { m = await open(payload.toString()); } catch (e) { return; }
+      netIn(m);
     });
   }
+  function relink(ms) { if (!LOCAL) RELAYS.forEach((u, i) => { if (Date.now() - net.heard[i] > ms) link(i); }); }      // silent for too long: a fresh connection
   function netIn(m) {
     if (!m || !m.n) return;
     if (ROLE === 'teacher' && m.type !== 's') {
       if (m.inst && m.inst !== INST && m.born > born && !passive) { passive = true; paintStatus(); }
       return;
     }
-    if (m.n <= net.lastIn) return;
-    net.lastIn = m.n; receive(m);
+    if (ROLE === 'student' && m.type === 's') return;
+    if (m.n <= net.lastIn && Date.now() - net.inAt < 10000) return;      // older than what we have; after ten silent seconds anything is news (another device, another clock)
+    net.lastIn = m.n; net.inAt = Date.now(); receive(m);
   }
   async function sendMsg(obj) {
     if (passive) return;
@@ -110,7 +126,8 @@
   }
   let pushTimer = 0;
   function push(soon) { clearTimeout(pushTimer); pushTimer = setTimeout(() => sendMsg(ROLE === 'teacher' ? teacherSnap() : studentSnap()), soon === undefined ? 50 : soon); }
-  setInterval(() => push(0), 3500);   // heartbeat: also repairs anything that was lost
+  steady(() => { relink(12000); push(0); }, 3500);   // heartbeat: also repairs anything that was lost
+  document.addEventListener('visibilitychange', () => { if (ROLE === 'student' && document.visibilityState === 'hidden') sendMsg(studentSnap()); });
 
   /* ---------- marking (teacher only: the student page has no key) ---------- */
   const norm = s => String(s || '').toLowerCase().replace(/[’‘]/g, "'").replace(/[.,;:!?]+$/g, '').replace(/\s+/g, ' ').trim();
@@ -146,28 +163,32 @@
     return o;
   }
   function studentSnap() {
-    return { type: 's', ans: S.ans, sub: S.sub, gm: S.gm, joined: S.joined, view: G.stage, vid: vidReport(), tr: Object.keys(G.tr) };
+    return { type: 's', ver: VER, hid: document.visibilityState === 'hidden', ans: S.ans, sub: S.sub, gm: S.gm, joined: S.joined, view: G.stage, vid: vidReport(), tr: Object.keys(G.tr) };
   }
   let lastTrSent = 0;
   function receive(m) {
     if (ROLE === 'teacher' && m.type === 's') {
       const hadSub = JSON.stringify(R.sub), hadGm = JSON.stringify(R.gm || {});
-      R = { ans: m.ans || {}, sub: m.sub || {}, gm: m.gm || {}, joined: m.joined, view: m.view, vid: m.vid, tr: m.tr || [], at: Date.now() };
+      const gap = Date.now() - rAt > 5000;
+      R = { ver: m.ver, hid: !!m.hid, ans: m.ans || {}, sub: m.sub || {}, gm: m.gm || {}, joined: m.joined, view: m.view, vid: m.vid, tr: m.tr || [], at: Date.now() };
       rAt = Date.now(); save('R', R);
       // transcripts travel only when switched on, and are re-sent if the student lost them
       const missing = Object.keys(T.tr).filter(k => T.tr[k] && !R.tr.includes(k));
       if (missing.length && Date.now() - lastTrSent > 3000) { lastTrSent = Date.now(); const tr = {}; missing.forEach(k => tr[k] = UNIT.transcripts[stageById(k).transcriptPart]); sendMsg({ type: 'tr', tr }); }
       const gmMoved = hadGm !== JSON.stringify(R.gm), gmNews = gmMoved && gmRecord();
-      if (gmMoved) push(0);      // the verdict goes back at once
+      if (gmMoved || gap) push(0);      // the verdict goes back at once; a student who comes back gets the present task at once
       if (hadSub !== JSON.stringify(R.sub) || gmNews) { push(); paint(); } else fillAll();
       paintStatus();
     }
     if (ROLE === 'student' && m.type === 'tr') { Object.assign(G.tr, m.tr); paint(); }
     if (ROLE === 'student' && m.type === 't') {
-      if (m.ver && VER && m.ver > VER) { let done = ''; try { done = sessionStorage.getItem('gcu:upd'); sessionStorage.setItem('gcu:upd', String(m.ver)); } catch (e) { done = String(m.ver); } if (done !== String(m.ver)) { location.replace(location.pathname + '?u=' + m.ver + location.hash); return; } }
+if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to three times, twenty seconds apart
+        let u = {}; try { u = JSON.parse(sessionStorage.getItem('gcu:upd')) || {}; } catch (e) { } if (u.v !== m.ver) u = { v: m.ver, n: 0, at: 0 };
+        if (u.n < 3 && Date.now() - u.at > 20000) { let kept = false; try { sessionStorage.setItem('gcu:upd', JSON.stringify({ v: m.ver, n: u.n + 1, at: Date.now() })); kept = true; } catch (e) { } if (kept) { location.replace(location.pathname + '?u=' + m.ver + '-' + (u.n + 1) + location.hash); return; } }
+      }
       const before = sig();
       const tr = G.tr; G = m; G.tr = {}; (m.trOn || []).forEach(k => { if (tr[k]) G.tr[k] = tr[k]; });
-      gAt = Date.now();
+      const back = Date.now() - gAt > 5000; gAt = Date.now(); if (back) push(0);
       let wiped = false;
       if (G.wipe && G.wipe !== S.wipeSeen) { S.wipeSeen = G.wipe; S.ans = {}; S.sub = {}; S.seen = {}; S.gm = {}; save('S', S); wiped = true; const ap = $('#app'); if (ap) ap.innerHTML = ''; push(); }
       // "Resume task" on the teacher's side unlocks a submitted task
@@ -419,7 +440,7 @@
       k.fillStyle = 'rgba(240,200,110,.8)'; [[28, 28, 0], [w - 28, 28, 1], [w - 28, h - 28, 2], [28, h - 28, 3]].forEach(([x, y, i]) => suit(k, i, x, y, .75));
     }), 0, 0, w, h);
     const hot = W.ph === 'open' || W.ph === 'end'; for (let i = 0; i < (hot ? 34 : 16); i++) { const x = (i * .618 % 1) * w + 16 * Math.sin(t * .4 + i), y = h - drift(i, t, (hot ? 46 : 11) + i % 5 * 5, h + 60) + 30; c.fillStyle = i % 4 === 1 || i % 4 === 2 ? 'rgba(255,120,130,' + (hot ? .5 : .2) + ')' : 'rgba(255,232,180,' + (hot ? .45 : .17) + ')'; suit(c, i % 4, x, y, .7 + i % 3 * .35, Math.sin(t * .7 + i) * .5); }
-    const cnt = Math.min(48, Math.round(W.pts / 10)), z = w < 620 ? .62 : 1, C = ['#E5486D', '#F2A93B', '#1FA7A0', '#7A5BDB']; for (let i = 0; i < cnt; i++) { const col = Math.floor(i / 8), side = col % 2, x = (side ? w - (46 + (col >> 1) * 52) * z : (46 + (col >> 1) * 52) * z), y = h - (30 + i % 8 * 8) * z; c.fillStyle = 'rgba(0,0,0,.35)'; c.beginPath(); c.ellipse(x, y + 5 * z, 23 * z, 9 * z, 0, 0, TAU); c.fill(); c.fillStyle = C[col % 4]; c.beginPath(); c.ellipse(x, y, 23 * z, 9 * z, 0, 0, TAU); c.fill(); c.strokeStyle = '#fff'; c.lineWidth = 2 * z; c.setLineDash([6 * z, 7 * z]); c.stroke(); c.setLineDash([]); }
+    const cnt = Math.min(48, Math.round(W.pts / 10)), z = w < 620 ? .62 : 1, C = [CHIP[5], CHIP[10], CHIP[25], CHIP[100]]; for (let i = 0; i < cnt; i++) { const col = Math.floor(i / 8), side = col % 2, x = (side ? w - (46 + (col >> 1) * 52) * z : (46 + (col >> 1) * 52) * z), y = h - (30 + i % 8 * 8) * z; c.fillStyle = 'rgba(0,0,0,.35)'; c.beginPath(); c.ellipse(x, y + 5 * z, 23 * z, 9 * z, 0, 0, TAU); c.fill(); c.fillStyle = C[col % 4]; c.beginPath(); c.ellipse(x, y, 23 * z, 9 * z, 0, 0, TAU); c.fill(); c.strokeStyle = '#fff'; c.lineWidth = 2 * z; c.setLineDash([6 * z, 7 * z]); c.stroke(); c.setLineDash([]); }
   };
   ANIM.fxcover = (c, w, h, t) => {       // slow motes of gold and turquoise light
     c.clearRect(0, 0, w, h); c.globalCompositeOperation = 'lighter';
@@ -663,7 +684,7 @@
   const GF = {
     quiz: ['Quiz', 'Choose the expression that matches the definition.'],
     show: ['Game show', 'Choose before the bonus bar runs out. Quick answers and three in a row earn extra points.'],
-    bet: ['Win or lose', 'How sure are you? Choose your stake, then your answer. A right answer wins the points, a wrong one loses them.'],
+    bet: ['Win or lose', 'You start with 100 in chips. Bet on each answer: a right answer wins your bet, a wrong one loses it.'],
     find: ['Find the match', 'Tap the expression that matches the definition. Three wrong answers end the game.'],
     match: ['Match up', 'Put each expression in the box beside its definition: tap an expression, then tap a box. Then press Send.'],
     wheel: ['Spin the wheel', 'Spin the wheel, then choose the expression that matches the definition.'],
@@ -671,8 +692,9 @@
   };
   // casino looks (the roulette table) are for adult students only: a Unit switches them on with "casinoLooks": true in content.json
   const CASINO = UNIT.casinoLooks === true;
-  // the card game with stakes (points only, never money) is for courses that switch it on: "cardGames": true in the outline
-  const CARDS = UNIT.cardGames === true;
+  // Win or lose is played with chips and stakes, so it is for adults only: "adult": true in the outline. Anything else (a child, a group with a
+  // child, not known) switches it off. The chips have no value outside the game. The files are public: never put an age in them.
+  const CARDS = UNIT.adult === true;
   const fmtOk = f => !!GF[f] && (f !== 'roulette' || CASINO) && (f !== 'bet' || CARDS);
   const isWh = f => f === 'wheel' || f === 'roulette', isQ = f => f === 'quiz' || f === 'show' || f === 'bet', isShow = f => f === 'show' || f === 'bet';
   const LOOKS = { daylight: 'Paper landscape', library: 'Magic library', night: 'Night sky', plain: 'Plain', studio: 'TV game show', comic: 'Retro comic', cards: 'Playing cards' };
@@ -687,7 +709,21 @@
     return { key, u: plain ? '0' : Math.random().toString(36).slice(2, 8), order, log: [], ack: 0, place: {}, sent: false, cur: null, rot: 0, landed: true, at: 0, go: !!plain, help: {}, bet: null, t0: null };   // go: false until the student presses Start
   }
   // the teacher can play a game alone ("Play it yourself"): the round lives only on this page; it is not sent, not saved and not in the record
-  let trial = null;
+  let trial = null, gmSent = null;
+  // teacher: does the student's page really show what was sent? '' = yes
+  let lateAt = 0;
+  function lag() {
+    if (!T.stage) return ''; const st = stageById(T.stage), c = st && isGame(st) ? gmCfg(st) : null;
+    if (Date.now() - rAt > 9000) return R.at && Date.now() - R.at < 3 * 3600e3 ? 'lost' : 'none';
+    if (R.hid) return 'away'; if (!R.joined) return 'join';
+    const ok = R.view === T.stage && (!c || c.fmt === 'ww' || ((R.gm || {})[T.stage] || {}).key === c.fmt + ':' + c.n);
+    if (ok) { lateAt = 0; return ''; } if (!lateAt) lateAt = Date.now(); return Date.now() - lateAt < 2000 ? '' : (R.ver || 0) < VER && Date.now() - lateAt > 6000 ? 'old' : 'late';
+  }
+  const LAG = { lost: 'The student is not connected', none: 'No student is connected yet', away: 'The student has left this page', join: 'The student has not pressed Join yet', late: 'The student does not see this task yet', old: 'The student\u2019s page is out of date' };
+  function lagHtml(k) {
+    const ago = Math.round((Date.now() - R.at) / 1000);
+    return '<b>' + LAG[k] + '</b><span>' + ({ lost: 'Last seen ' + (ago < 90 ? 'less than two minutes' : Math.round(ago / 60) + ' minutes') + ' ago. The student\u2019s screen may show an older task. It catches up by itself when the connection is back.', none: 'What you open waits here until a student joins.', away: 'Another app or tab is open, or the phone screen is off. The task appears when the student comes back.', join: 'The task appears as soon as the student presses Join.', late: 'Sending it again \u2026', old: 'It should update by itself. If this message stays, ask the student to reload the page.' })[k] + '</span>';
+  }
   const trialOn = st => ROLE === 'teacher' && !viewAs && !!trial && trial.id === st.id && gmCfg(st).fmt !== 'ww', player1 = () => ROLE === 'student' || !!trial;
   const gmSeen = st => ROLE === 'student' ? (G.gm || {})[st.id] : trial && trial.id === st.id ? gmVerdict(st, trial.s, true) : null;     // what the player's page knows: right and wrong so far
   const gmRound = st => ROLE === 'student' ? S.gm[st.id] : trial && trial.id === st.id ? trial.s : null;
@@ -832,6 +868,9 @@
       else if (kind === 'flip') { [0, 1, 2, 3].forEach(i => S.z(i * .08, .07, .22, 'bandpass', 1900, 800, 1)); }
       else if (kind === 'slide') S.z(0, .24, .16, 'bandpass', 700, 1700, 1, .08);
       else if (kind === 'token') { [0, .06, .13].forEach((t, i) => { S.n(2500 + i * 370, t, .1, .09, 'triangle'); S.z(t, .03, .1, 'highpass', 4000); }); }
+      else if (kind === 'stack') { for (let i = 0; i < 6; i++) { S.n(2200 + (i * 613 % 700), i * .045, .07, .08, 'triangle'); S.z(i * .045, .025, .12, 'highpass', 3600); } }      // a pile set down on the table
+      else if (kind === 'pay') { for (let i = 0; i < 14; i++) { const t = .55 + i * .055 + (i % 3) * .008; S.n(2300 + (i * 733 % 900), t, .08, .075, 'triangle'); S.z(t, .025, .12, 'highpass', 3800); } }      // the house pays out
+      else if (kind === 'rake') { S.z(.45, .7, .16, 'bandpass', 1500, 500, .8, .12); for (let i = 0; i < 9; i++) S.n(1700 + (i * 433 % 500), .5 + i * .065, .06, .05, 'triangle'); }      // the chips are swept away
       else if (kind === 'land') { S.bell(784, 0, .3, .13); S.bell(1175, .09, .5, .13); }
       else if (kind === 'end') {
         if (look === 'studio' || look === 'comic') { [[392, 523], [440, 587], [494, 659]].forEach((c, i) => { S.brass(c, i * .18, .16, .06); S.snare(i * .18, .15); }); S.brass([262, 392, 523, 659, 784], .56, 1.8, .045); S.crash(.56, .15, 1.8); S.drum(.56, .5); }
@@ -935,6 +974,15 @@
   const SUITS = ['M0 -10C6 -4 11 0 11 5C11 9 6 11 2 7C2 10 3 12 5 13H-5C-3 12 -2 10 -2 7C-6 11 -11 9 -11 5C-11 0 -6 -4 0 -10Z', 'M0 12C-8 4 -12 1 -12 -4C-12 -11 -3 -12 0 -5C3 -12 12 -11 12 -4C12 1 8 4 0 12Z', 'M0 -13L9 0L0 13L-9 0Z', 'M-1.5 5C-3 8 -8 9 -10.5 5C-12.500 1 -9 -3 -5.500 -2C-8 -6 -5 -12 0 -12C5 -12 8 -6 5.500 -2C9 -3 12.500 1 10.500 5C8 9 3 8 1.500 5C1.500 9 3 12 5 13H-5C-3 12 -1.500 9 -1.500 5Z'];
   const suitSvg = i => '<svg class="su su' + i + '" viewBox="-14 -14 28 28" aria-hidden="true"><path d="' + SUITS[i] + '"/></svg>';
   const burstSvg = fill => { let p = ''; const n = 16; for (let i = 0; i < n * 2; i++) { const a = i * Math.PI / n, R = i % 2 ? 74 + (i * 7 % 5) : 97 + (i * 13 % 9); p += (R * 1.35 * Math.sin(a)).toFixed(1) + ',' + (-R * .72 * Math.cos(a)).toFixed(1) + ' '; } return '<svg class="gburst" viewBox="-150 -84 300 168" preserveAspectRatio="none" aria-hidden="true"><polygon points="' + p + '" fill="#141414" transform="translate(5 5)"/><polygon points="' + p + '" fill="' + fill + '" stroke="#141414" stroke-width="5" stroke-linejoin="round"/></svg>'; };
+  // the chips, drawn here: a face for the chips you tap, and piles seen from the side
+  const CHIP = { 5: '#C8283C', 10: '#2766C4', 25: '#1E8A4C', 50: '#D9731A', 100: '#22242C', 500: '#6B3FB5', 1000: '#B98A1D', 5000: '#0E7F86' }, CHV = Object.keys(CHIP).map(Number);
+  const chipSvg = v => '<svg viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="48" fill="' + CHIP[v] + '"/><circle cx="50" cy="50" r="41" fill="none" stroke="#FFF8E8" stroke-width="14" stroke-dasharray="16.1 26.8"/><circle cx="50" cy="50" r="47" fill="none" stroke="rgba(0,0,0,.35)" stroke-width="2"/><circle cx="50" cy="50" r="31" fill="#FFF8E8"/><circle cx="50" cy="50" r="27.500" fill="none" stroke="' + CHIP[v] + '" stroke-width="2" stroke-dasharray="4 3"/><text x="50" y="50" dy=".35em" text-anchor="middle" font-family="Montserrat,sans-serif" font-weight="800" font-size="' + (v > 999 ? 19 : v > 99 ? 23 : 28) + '" fill="' + CHIP[v] + '">' + v + '</text></svg>';
+  const chipsFor = n => { const o = []; for (let i = CHV.length - 1; i >= 0; i--) while (n >= CHV[i] && o.length < 24) { o.push(CHV[i]); n -= CHV[i]; } return o; };
+  const pile = (list, cls) => {      // up to six chips in a column, the big ones first
+    const cols = []; list.slice(0, 24).forEach(v => { const c = cols[cols.length - 1]; if (c && c.length < 6) c.push(v); else cols.push([v]); });
+    const w = Math.max(1, cols.length) * 50; return '<svg class="gpile ' + (cls || '') + '" viewBox="0 0 ' + w + ' 74" style="--w:' + w + '" aria-hidden="true">' + cols.map((c, x) => c.map((v, y) => {
+      const X = x * 50 + 25, Y = 58 - y * 8; return '<g><path d="M' + (X - 22) + ' ' + Y + 'v7a22 8 0 0 0 44 0v-7z" fill="' + CHIP[v] + '" stroke="rgba(0,0,0,.45)"/><path d="M' + (X - 13) + ' ' + (Y + 7) + 'v6.500l7 1v-7zM' + (X + 6) + ' ' + (Y + 7.5) + 'v7l7-1v-6.500z" fill="#FFF8E8"/><ellipse cx="' + X + '" cy="' + Y + '" rx="22" ry="8" fill="' + CHIP[v] + '" stroke="rgba(0,0,0,.3)"/><ellipse cx="' + X + '" cy="' + Y + '" rx="18.500" ry="6.300" fill="none" stroke="#FFF8E8" stroke-width="3.500" stroke-dasharray="7 8"/><ellipse cx="' + X + '" cy="' + Y + '" rx="13" ry="4.300" fill="#FFF8E8"/></g>'; }).join('')).join('') + '</svg>';
+  };
   const bigCard = (w, i, look, ok) => '<div class="gbigc c' + Math.max(0, i) + (ok === true ? ' yes' : ok === false ? ' nay' : '') + '"><i>' + (look === 'cards' ? 'AKQJ'[Math.max(0, i)] + suitSvg(Math.max(0, i)) : 'ABCD'[Math.max(0, i)]) + '</i><span>' + esc(w) + '</span>' + (ok === undefined ? '' : '<b class="gmk">' + (ok ? '\u2713' : '\u2717') + '</b>') + '</div>';
   // the bonus round of the game show: three cards are shown, turned over and shuffled; the player follows one and picks. It runs on the player's
   // own device from start to finish, so a slow connection cannot spoil it. Nothing can be lost, so it is fine for children too.
@@ -962,14 +1010,14 @@
   function phHtml(st, s, D, look, p) {
     const N = D.N, name = D.fmt === 'show' ? 'The Word Show' : GF[D.fmt][0], skip = '<button type="button" class="gskip" data-g="skip" aria-label="Skip"><span>Tap to skip</span></button>', q = s.ack + 1;
     if (p.k === 'open') return '<div class="gph"><div class="gsign">' + (look === 'comic' ? burstSvg('#FFE14D') : '') + '<small>' + (look === 'comic' ? 'The amazing' : look === 'studio' ? 'Live from the studio' : look === 'cards' ? 'Take a seat' : esc(UNIT.title)) + '</small><b>' + (look === 'comic' && D.fmt === 'show' ? 'Word Show!' : name) + '</b></div>' + (['comic', 'studio', 'cards'].includes(look) ? '<p class="gcap">' + (look === 'comic' ? 'In this issue: ' : '') + esc(UNIT.title) + '</p>' : '') + '</div>' + skip;
-    if (p.k === 'lock') { const l = s.log[s.log.length - 1]; return '<div class="gph"><div class="grev wait">' + bigCard(l[1], st.game.quiz[l[0]].indexOf(l[1]), look) + '<p class="gcap">' + (look === 'comic' ? 'Will it hold?' : D.fmt === 'bet' ? 'The stake: ' + l[2] + ' points' : 'Is it the right answer?') + '</p></div></div>'; }
+    if (p.k === 'lock') { const l = s.log[s.log.length - 1]; return '<div class="gph"><div class="grev wait">' + bigCard(l[1], st.game.quiz[l[0]].indexOf(l[1]), look) + '<p class="gcap">' + (look === 'comic' ? 'Will it hold?' : D.fmt === 'bet' ? 'Your bet: ' + l[2] : 'Is it the right answer?') + '</p></div></div>'; }
     if (p.k === 'bonus') return bonusHtml() + '<button type="button" class="gsnd gnob" data-g="skip">No bonus, thanks</button>';
     if (p.k === 'between') {
       const cap = look === 'comic' ? ['Meanwhile \u2026', 'Suddenly \u2026', 'A moment later \u2026', 'But wait \u2026'][q % 4] : q === N ? 'The last one' : look === 'studio' ? 'Get ready' : '';
       return '<div class="gph">' + (look === 'cards' ? '<div class="gdeck">' + [0, 1, 2, 3].map(i => '<span class="gback" style="--i:' + i + '"></span>').join('') + '</div>' : '') + '<div class="gnx">' + (cap ? '<small>' + cap + '</small>' : '') + '<b>' + (D.fmt === 'bet' ? 'Hand ' : 'Question ') + q + '</b></div></div>' + skip;
     }
     const good = D.got >= N * .75;
-    return '<div class="gph"><div class="gsign fin">' + (look === 'comic' ? burstSvg(good ? '#FFE14D' : '#7FE3FF') : '') + '<small>' + (D.got === N ? 'Perfect!' : good ? 'Well played!' : 'The end') + '</small><b>' + (D.pts === undefined ? D.got + ' / ' + N : D.pts) + '</b><small>' + (D.pts === undefined ? 'right' : 'points') + '</small></div></div>' + skip;
+    return '<div class="gph"><div class="gsign fin">' + (look === 'comic' ? burstSvg(good ? '#FFE14D' : '#7FE3FF') : '') + '<small>' + (D.got === N ? 'Perfect!' : good ? 'Well played!' : 'The end') + '</small><b>' + (D.pts === undefined ? D.got + ' / ' + N : D.pts) + '</b><small>' + (D.pts === undefined ? 'right' : D.fmt === 'bet' ? 'in chips' : 'points') + '</small></div></div>' + skip;
   }
   // the student's game screen (also drawn, switched off, in the teacher's "Student view")
   function gmHtml(st, s, vd, D, ended, x) {
@@ -979,9 +1027,9 @@
     if (s.go === false && !ended) return '<div class="gopen"><p class="go1">' + (fmt === 'show' ? 'The Word Show' : GF[fmt][0]) + '</p><p class="go2">' + GF[fmt][1] + '</p><div class="gobtn"><button type="button" class="btn pri big gstart" data-g="start">Start playing</button><button type="button" class="gsnd" data-g="snd" title="Sound on or off">Sound: ' + (sndOn() ? 'on' : 'off') + '</button>' + mv + '</div></div>';
     const curD = isQ(fmt) ? (s.ack < N ? s.order[s.ack] : null) : isWh(fmt) ? s.cur : D.cur;
     const dots = (fmt === 'match' ? defs.map((_, i) => D.res[i] === 1 ? 'ok' : D.res[i] === 0 ? 'no' : s.place[i] ? 'cur' : '') : s.order.map(d => D.res[d] === 1 ? 'ok' : D.res[d] === 0 ? 'no' : d === curD ? 'cur' : '')).map(c => '<i class="' + c + '"></i>').join('');
-    const head = mid => '<div class="gmh"><b class="gmt">' + GF[fmt][0] + '</b><span class="gmp">' + mid + '</span><span class="gdots" aria-hidden="true">' + dots + '</span><span class="gms' + (x.fresh >= 0 && D.pts !== undefined ? ' hit' : '') + '">' + (D.pts === undefined ? 'Score ' + D.got + ' / ' + N : D.pts + ' points') + '</span><button type="button" class="gsnd" data-g="snd" title="Sound on or off">Sound: ' + (sndOn() ? 'on' : 'off') + '</button>' + mv + '</div>';
+    const head = mid => '<div class="gmh"><b class="gmt">' + GF[fmt][0] + '</b><span class="gmp">' + mid + '</span><span class="gdots" aria-hidden="true">' + dots + '</span><span class="gms' + (x.fresh >= 0 && D.pts !== undefined ? ' hit' : '') + '">' + (D.pts === undefined ? 'Score ' + D.got + ' / ' + N : (fmt === 'bet' ? 'Chips: ' + D.pts : D.pts + ' points')) + '</span><button type="button" class="gsnd" data-g="snd" title="Sound on or off">Sound: ' + (sndOn() ? 'on' : 'off') + '</button>' + mv + '</div>';
     if (x.phase) return phHtml(st, s, D, look, x.phase);
-    const summary = () => '<div class="gdone"><p class="gbig">' + (D.pts === undefined ? D.got + ' / ' + N : D.pts + '<small> points</small>') + '</p><p class="gmsg">' + (D.pts === undefined ? '' : D.got + ' of ' + N + ' right. ') + (ended && !D.done ? 'Your teacher has ended the game. Here are the answers.' : D.got === N ? (D.pts === undefined ? 'All ' + N + ' right.' : 'A perfect round!') : fmt === 'find' && D.lives <= 0 ? 'No lives left. Here are the answers.' : 'Finished. Here are the answers.') + '</p><table class="gsum">' +
+    const summary = () => '<div class="gdone"><p class="gbig">' + (D.pts === undefined ? D.got + ' / ' + N : D.pts + '<small>' + (fmt === 'bet' ? ' in chips' : ' points') + '</small>') + '</p><p class="gmsg">' + (D.pts === undefined ? '' : D.got + ' of ' + N + ' right. ') + (ended && !D.done ? 'Your teacher has ended the game. Here are the answers.' : D.got === N ? (D.pts === undefined ? 'All ' + N + ' right.' : 'A perfect round!') : fmt === 'find' && D.lives <= 0 ? 'No lives left. Here are the answers.' : 'Finished. Here are the answers.') + '</p><table class="gsum">' +
       defs.map((d, i) => '<tr class="' + (D.res[i] === 1 ? 'ok' : D.res[i] === 0 || D.done ? 'no' : '') + '"><td>' + (D.res[i] === 1 ? '\u2713' : D.res[i] === 0 || D.done ? '\u2717' : '\u00b7') + '</td><td><b>' + esc(k[i] || '\u2014') + '</b></td><td>' + esc(d) + '</td></tr>').join('') + '</table>' +
       (ended ? '' : '<button type="button" class="btn pri big" data-g="again">Play again</button>') + '</div>';
     const wait = x.late ? 'Waiting for your teacher\u2019s page \u2026' : 'Checking \u2026';
@@ -995,16 +1043,17 @@
         const row = (l, v, c) => '<tr' + (c ? ' class="' + c + '"' : '') + '><td>' + l + '</td><td>' + v + '</td></tr>';
         return '<div class="grev ' + (ok ? 'yes' : 'nay') + '"><p class="gword">' + (look === 'comic' ? burstSvg(ok ? '#FFE14D' : '#FF7A6B') : '') + '<span>' + word + '</span></p><div class="gres">' + bigCard(t[0][0], i, look, ok) + '<div class="gside">' +
           (fmt === 'show' ? (ok ? '<table class="gpts">' + row('Right answer', '100') + row('Speed', '+' + L.speed) + (L.streak ? row('Three in a row', '+50') : '') + (L.mul > 1 ? row(L.mul === 3 ? 'Triple' : 'Double', '\u00d7 ' + L.mul) : '') + row('This question', L.tot, 'tot') + '</table>' : '')
-            : '<table class="gpts">' + row('Your stake', L.stake) + row(ok ? 'You win' : 'You lose', (ok ? '+' : '\u2212') + L.stake, 'tot') + '</table>' + (L.lent ? '<p class="glearn">Nought points! The house lends you 20, so you play on.</p>' : '')) +
+            : '<div class="gpay ' + (ok ? 'won' : 'lost') + '">' + pile(chipsFor(L.stake), 'stk') + (ok ? pile(chipsFor(L.stake), 'win') : '') + '</div><table class="gpts">' + row(ok ? 'You win' : 'You lose', (ok ? '+' : '\u2212') + L.stake) + row('Your chips', D.pts, 'tot') + '</table>' + (L.lent ? '<p class="glearn">No chips left! The house lends you 20, so you play on.</p>' : '')) +
           (ok ? '' : '<p class="gright">\u2713 The right answer: <b>' + esc(k[d] || '') + '</b></p>') + learn(d, t[0][0]) + '</div></div><p class="gsmall">' + clue(d) + '</p><button type="button" class="btn pri big" data-g="next">' + (lastQ ? 'See my score' : fmt === 'bet' ? 'Next hand' : 'Next question') + '</button></div>';
       }
       const def = '<p class="gdef' + (x.newDef ? ' in' : '') + '">' + clue(d) + '</p>';
       if (fmt === 'bet' && !(s.bet && s.bet[0] === d)) {
-        const v = [10, 25, 50].filter(b => b < D.pts); v.push(D.pts);
-        return '<div class="gq gdeal">' + def + '<div class="gopts gbacks">' + [0, 1, 2, 3].map(i => '<span class="gback" style="--i:' + i + '"></span>').join('') + '</div><div class="gstake"><p>How sure are you? Choose your stake.</p><div>' + v.map((b, i) => '<button type="button" class="gtok t' + (i === v.length - 1 ? 3 : i) + '" data-g="bet" data-d="' + d + '" data-v="' + b + '"><b>' + b + '</b>' + (i === v.length - 1 ? '<small>all in</small>' : '') + '</button>').join('') + '</div></div></div>';
+        const put = s.pile && s.pile[0] === d ? s.pile[1] : [], sum = put.reduce((a, b) => a + b, 0), left = D.pts - sum, v = CHV.filter(b => b <= Math.max(D.pts, 50)).slice(-5);
+        return '<div class="gq gdeal">' + def + '<div class="gopts gbacks">' + [0, 1, 2, 3].map(i => '<span class="gback" style="--i:' + i + '"></span>').join('') + '</div><div class="gstake"><div class="gspots"><p class="gspot"><small>Your chips</small>' + pile(chipsFor(left), 'mine') + '<b>' + left + '</b></p><p class="gspot bet' + (sum ? ' on' : '') + '"><small>Your bet</small>' + pile(put.slice().sort((a, b) => b - a), 'put') + '<b>' + sum + '</b></p></div><p class="gask">How sure are you? Tap the chips you want to bet.</p><div class="gchips">' +
+          v.map(b => '<button type="button" class="gtok" data-g="chip" data-d="' + d + '" data-v="' + b + '" aria-label="Bet ' + b + ' more"' + (b > left ? ' disabled' : '') + '>' + chipSvg(b) + '</button>').join('') + '</div><div class="gbets"><button type="button" class="gsnd" data-g="unchip" data-d="' + d + '"' + (sum ? '' : ' disabled') + '>Take back</button><button type="button" class="gsnd" data-g="allin" data-d="' + d + '"' + (left ? '' : ' disabled') + '>All in</button><button type="button" class="btn pri" data-g="bet" data-d="' + d + '"' + (sum ? '' : ' disabled') + '>Place the bet</button></div></div></div>';
       }
       const cut = (vd.cut && vd.cut[d]) || [], H = s.help || {}, el = s.t0 && s.t0[0] === d ? Math.min(SPEED, Date.now() - s.t0[1]) : 0;
-      return '<div class="gq">' + def + (fmt === 'show' ? '<div class="gbar" title="Speed bonus"><i style="animation-duration:' + SPEED + 'ms;animation-delay:-' + el + 'ms"></i></div>' : '<p class="gstk">Your stake: <b>' + s.bet[1] + '</b> points</p>') +
+      return '<div class="gq">' + def + (fmt === 'show' ? '<div class="gbar" title="Speed bonus"><i style="animation-duration:' + SPEED + 'ms;animation-delay:-' + el + 'ms"></i></div>' : '<p class="gstk">' + pile(chipsFor(s.bet[1])) + '<span>Your bet: <b>' + s.bet[1] + '</b></span></p>') +
         '<div class="gopts' + (fmt === 'bet' && x.newDef !== undefined && x.dealt ? ' flip' : '') + '">' + st.game.quiz[d].map((w, i) => optHtml(w, i, d, cut.includes(w) ? ' cut' : '', ended || cut.includes(w))).join('') + '</div>' +
         (fmt === 'show' ? '<div class="ghelp"><button type="button" class="gsnd" data-g="cut" data-d="' + d + '"' + (H.cut !== undefined ? ' disabled' : '') + '>50:50</button><button type="button" class="gsnd' + (H.dbl === d ? ' on' : '') + '" data-g="dbl" data-d="' + d + '"' + ((H.dbl !== undefined && H.dbl !== d) || H.x3 === d ? ' disabled' : '') + '>' + (H.x3 === d ? 'Triple points: on' : 'Double points') + (H.dbl === d ? ' \u2713' : '') + '</button></div>' : '') + '</div>';
     };
@@ -1153,17 +1202,17 @@
     if (!s) h += '<span>' + (Date.now() - rAt < 9000 ? 'The student has not opened this game yet.' : 'No student is connected yet. The student starts the game on the student page with \u201cStart playing\u201d. To try it here, press \u201cPlay it yourself\u201d.') + '</span>';
     else if (s.go === false) h += '<span>The student is on the opening screen and has not pressed \u201cStart playing\u201d yet.</span>';
     if (s && s.go !== false) h += '<span>' + (c.fmt === 'match' ? D.placed + ' of ' + N + ' placed \u00b7 ' + (s.sent ? 'sent' : 'not sent yet') : c.fmt === 'find' ? D.right + ' of ' + N + ' matched \u00b7 lives left: ' + D.lives : Object.keys(D.tries).length + ' of ' + N + ' answered') + '</span>' +
-      (c.fmt === 'match' && !s.sent ? '' : '<span class="gok">' + D.right + ' right</span><span class="gno">' + D.wrong + ' wrong</span>') + (D.pts === undefined ? '' : '<span>' + D.pts + ' points</span>') + (D.done ? '<span class="tag end">round finished</span>' : '') + '<span class="score">Score now: ' + D.got + ' / ' + N + '</span>';
+      (c.fmt === 'match' && !s.sent ? '' : '<span class="gok">' + D.right + ' right</span><span class="gno">' + D.wrong + ' wrong</span>') + (D.pts === undefined ? '' : '<span>' + D.pts + (c.fmt === 'bet' ? ' in chips' : ' points') + '</span>') + (D.done ? '<span class="tag end">round finished</span>' : '') + '<span class="score">Score now: ' + D.got + ' / ' + N + '</span>';
     h += '</div><table class="gbt"><thead><tr><th></th><th>Definition</th><th>Key</th><th>The student\u2019s answer</th></tr></thead><tbody>';
     for (const p of st.pairs) {
       const d = defs.indexOf(p[1]), cur = !!D && !D.done && D.cur === d;
       let chips = '';
       if (D && c.fmt === 'match') chips = s.place[d] ? '<span class="gchip' + (D.res[d] === 1 ? ' ok' : D.res[d] === 0 ? ' no' : '') + '">' + esc(s.place[d]) + '</span>' : '';
-      else if (D) chips = (D.tries[d] || []).map(t => '<span class="gchip' + (t[1] === 1 ? ' ok' : t[1] === 0 ? ' no' : '') + '">' + esc(t[0]) + '</span>').join('') + (D.tries[d] && c.fmt === 'bet' ? '<small class="gmean">stake ' + s.log.find(l => l[0] === d)[2] + '</small>' : '') + (() => { const t = (D.tries[d] || [])[0], q = t && t[1] === 0 && (st.optionSets || {})[K[d]], x = q && q.wrong.find(y => y[0] === t[0]); return x && !['find', 'match'].includes(c.fmt) ? '<small class="gmean">= ' + esc(x[2]) + '</small>' : ''; })();
+      else if (D) chips = (D.tries[d] || []).map(t => '<span class="gchip' + (t[1] === 1 ? ' ok' : t[1] === 0 ? ' no' : '') + '">' + esc(t[0]) + '</span>').join('') + (D.tries[d] && c.fmt === 'bet' ? '<small class="gmean">bet ' + s.log.find(l => l[0] === d)[2] + '</small>' : '') + (() => { const t = (D.tries[d] || [])[0], q = t && t[1] === 0 && (st.optionSets || {})[K[d]], x = q && q.wrong.find(y => y[0] === t[0]); return x && !['find', 'match'].includes(c.fmt) ? '<small class="gmean">= ' + esc(x[2]) + '</small>' : ''; })();
       h += '<tr class="' + (cur ? 'cur' : '') + '"><td>' + (cur ? '<span class="here">on screen</span>' : '') + (s && c.fmt === 'roulette' ? '<span class="rlbn" title="The number of this clue on the student\u2019s wheel">' + rlNum(s.order.indexOf(d), N) + '</span>' : '') + '</td><td>' + esc(p[1]) + '</td><td class="gkw">' + esc(K[d]) + '</td><td>' + chips + '</td></tr>';
     }
     const hist = Object.values((T.gmHist || {})[st.id] || {});
-    return h + '</tbody></table>' + (hist.length ? '<p class="ghist"><b>Finished rounds:</b> ' + hist.map((r, i) => (i + 1) + '. ' + GF[r.fmt][0] + ' ' + r.got + '/' + r.max + (r.points === undefined ? '' : ', ' + r.points + ' points') + ' (' + hhmm(r.at) + ')').join(' \u00b7 ') + '</p>' : '') + '</div>';
+    return h + '</tbody></table>' + (hist.length ? '<p class="ghist"><b>Finished rounds:</b> ' + hist.map((r, i) => (i + 1) + '. ' + GF[r.fmt][0] + ' ' + r.got + '/' + r.max + (r.points === undefined ? '' : ', ' + r.points + (r.fmt === 'bet' ? ' in chips' : ' points')) + ' (' + hhmm(r.at) + ')').join(' \u00b7 ') + '</p>' : '') + '</div>';
   }
   function gmPaint(stageEl, st, mode) {
     const box = $('[data-gm]', stageEl); if (!box || !st.game) return;
@@ -1203,7 +1252,7 @@
     }
     box._sig = sig; box._id = id; box._v = D.v.length; box._cur = D.cur; box._rot = s.rot; box._done = D.done;
     if (live) {
-      if (fresh >= 0) sfx(D.v[fresh] ? 'ok' : 'no', look); else if (dealt) sfx('flip', look);
+      if (fresh >= 0) { sfx(D.v[fresh] ? 'ok' : 'no', look); if (D.fmt === 'bet') sfx(D.v[fresh] ? 'pay' : 'rake', look); } else if (dealt) sfx('flip', look);
       clearTimeout(autoT); if (fresh >= 0 && D.fmt === 'show' && D.v[fresh] && !(vd.y && vd.y[s.log[fresh][0]])) autoT = setTimeout(() => { const s2 = gmRound(st); if (s2 && gmId(s2) === id && s2.ack === s.ack && !ph) { gmNext(st, s2, vd); gmKeep(); gmRefresh(); } }, 3200);
       if (fin && box._fin !== id && !ended && D.got >= D.N * .75 && (fresh >= 0 || sentNow || box._seenLive === id)) {   // a little shower of paper for a good round
         const cf = document.createElement('div'); cf.className = 'gconf'; const C = ['#0E8388', '#FB6A5A', '#E8A33D', '#6C63D9', '#2FB56A', '#FF7A90'];
@@ -1251,7 +1300,9 @@
       s.log.push(D.fmt === 'show' ? [d, b.dataset.w, s.t0 && s.t0[0] === d ? Date.now() - s.t0[1] : 0, ((s.help || {}).x3 === d ? 3 : (s.help || {}).dbl === d ? 2 : 1)] : D.fmt === 'bet' ? [d, b.dataset.w, s.bet[1]] : [d, b.dataset.w]); s.at = Date.now();
       if (isShow(D.fmt)) { phSet('lock', gmId(s), 1250); sfx('lock', look); }
     }
-    else if (a === 'bet') { const d = +b.dataset.d; if (D.fmt !== 'bet' || D.cur !== d || (s.bet && s.bet[0] === d)) return; s.bet = [d, Math.max(1, Math.min(D.pts, +b.dataset.v))]; sfx('token', look); }
+    else if (a === 'bet') { const d = +b.dataset.d; if (D.fmt !== 'bet' || D.cur !== d || (s.bet && s.bet[0] === d)) return; const n = s.pile && s.pile[0] === d ? s.pile[1].reduce((x, y) => x + y, 0) : 0; if (!n) return; s.bet = [d, Math.min(D.pts, n)]; sfx('stack', look); }
+    else if (a === 'chip' || a === 'unchip' || a === 'allin') { const d = +b.dataset.d; if (D.fmt !== 'bet' || D.cur !== d || (s.bet && s.bet[0] === d)) return; if (!s.pile || s.pile[0] !== d) s.pile = [d, []]; const l = s.pile[1], n = l.reduce((x, y) => x + y, 0);
+      if (a === 'chip') { const v = +b.dataset.v; if (!CHIP[v] || n + v > D.pts) return; l.push(v); sfx('token', look); } else if (a === 'unchip') { if (!l.length) return; l.pop(); sfx('slide', look); } else { s.pile[1] = chipsFor(D.pts); if (s.pile[1].reduce((x, y) => x + y, 0) < D.pts) s.pile[1].push(D.pts - s.pile[1].reduce((x, y) => x + y, 0)); sfx('stack', look); } }
     else if (a === 'cut') { s.help = s.help || {}; if (s.help.cut !== undefined || D.tries[D.cur]) return; s.help.cut = D.cur; s.help.r = Math.floor(Math.random() * 3); sfx('flip', look); }
     else if (a === 'dbl') { s.help = s.help || {}; if (D.tries[D.cur]) return; if (s.help.dbl === D.cur) delete s.help.dbl; else if (s.help.dbl === undefined) { s.help.dbl = D.cur; sfx('token', look); } }
     else if (a === 'next') { if (!gmNext(st, s, vd)) return; }
@@ -1438,9 +1489,9 @@
       '<div class="navf"><button type="button" class="btn" id="startClock">' + (T.started ? 'Restart the clock' : 'Start the clock') + '</button><button type="button" class="btn pri" id="finish">Finish lesson</button><button type="button" class="btn ghost" id="wipe" title="Clears the stages, the marks and the answers on this computer">Clear all answers</button></div></aside>' +
       (notesOpen ? '<aside class="tnotes" id="tnotes"><div class="nh"><b>Teacher notes</b><span>Visible only to you</span><button type="button" id="notesX" title="Close the notes">\u2715</button></div><p>' + esc(st.notes || '') + '</p>' + (isGame(st) ? '<table class="pairs">' + st.pairs.map(p => '<tr><td><b>' + esc(p[0]) + '</b></td><td>' + esc(p[1]) + (p[2] ? '<br><i lang="hu">' + esc(p[2]) + '</i>' : '') + '</td></tr>').join('') + '</table>' : '') + '</aside>' : '') +
       '<main class="tmain">' +
-      '<div class="sturow"><p class="stuline" id="stu"></p><span class="stools">' + stTools + '</span></div>' + (isGame(st) && !finishing ? '<div class="wwctl">' + wwTeacherHtml(st) + '</div>' : '') +
+      '<div class="lag" id="lag" role="status" hidden></div><div class="sturow"><p class="stuline" id="stu"></p><span class="stools">' + stTools + '</span></div>' + (isGame(st) && !finishing ? '<div class="wwctl">' + wwTeacherHtml(st) + '</div>' : '') +
       (finishing ? finishHtml() : viewAs
-        ? '<div class="asStudent"><p class="asl">This is exactly what the student sees now' + (sSt ? '' : ' (no stage opened yet)') + '</p>' + (sSt ? stageHtml(sSt, 'preview') : waitHtml(joinSeen = !!R.joined)) + '</div>'
+        ? '<div class="asStudent"><p class="asl" data-asl>This is exactly what the student sees now' + (sSt ? '' : ' (no stage opened yet)') + '</p>' + (sSt ? stageHtml(sSt, 'preview') : waitHtml(joinSeen = !!R.joined)) + '</div>'
         : stageHtml(st, 'teacher')) +
       '</main></div>';
     let tt = $('#topTools'); if (!tt) { tt = document.createElement('span'); tt.id = 'topTools'; tt.className = 'toptools'; $('.top').insertBefore(tt, $('.ctl')); }
@@ -1480,7 +1531,9 @@
     const wsel = $('#gmFmt'); if (wsel) wsel.onchange = () => { const v = wsel.value, c = gcf(); if (v.slice(0, 2) === 'ww') { T.ww = +v.slice(2); c.fmt = 'ww'; } else c.fmt = v; commit(); };
     const glk = $('#gmLook'); if (glk) glk.onchange = () => { gcf().look = glk.value; commit(); };
     const gbo = $('#gmBonus'); if (gbo) gbo.onchange = () => { gcf().bonus = gbo.checked; commit(); };
-    const grs = $('#gmRestart'); if (grs) grs.onclick = () => { const c = gcf(); c.n = (c.n || 1) + 1; delete T.ended[st.id]; const on = Date.now() - rAt < 9000; commit(); const m = $('#gmMsg'); if (m && !trialOn(st)) m.textContent = on ? 'The student has a fresh round.' : 'No student is connected, so nothing changes on the screen. To try the game now, press \u201cPlay it yourself\u201d.'; };
+    const fresh = () => { const c = gcf(); c.n = (c.n || 1) + 1; delete T.ended[st.id]; };
+    const grs = $('#gmRestart'); if (grs) grs.onclick = () => { fresh(); const here = T.stage === st.id; gmSent = here && !trialOn(st) ? st.id : null; commit(); const m = $('#gmMsg'); if (m && !here) m.textContent = 'The student is on another task now. To bring the student here, press \u201c' + (T.stage ? 'Send student here' : 'Start: send student here') + '\u201d.'; };
+    const gsd = $('#gmSend'); if (gsd) gsd.onclick = () => { trial = null; phStop(); clearTimeout(landT); scoreStop(); rsfxStop(); rlvStop(); fresh(); T.stage = st.id; if (!T.started) T.started = Date.now(); gmSent = st.id; commit(); };
     const gty = $('#gmTry'); if (gty) gty.onclick = () => { trial = trialOn(st) ? null : { id: st.id, s: null }; gmSel = null; phStop(); if (!trial) { clearTimeout(landT); scoreStop(); rsfxStop(); rlvStop(); } paint(); };
     if (trialOn(st)) { const sg = $('.stage', app); if (sg) { gmWire(sg, st); sg.addEventListener('click', e => { const gb = e.target.closest('[data-g]'); if (gb && !gb.disabled) gmClick(st, gb); }); } }
     const wsc = $('#wwScore'); if (wsc) wsc.oninput = () => { T.wwScore = wsc.value; save('T', T); };
@@ -1489,11 +1542,11 @@
   function wwTeacherHtml(st) {      // the teacher picks the game: our own formats first, the Wordwall templates as a reward round
     const g = UNIT.wordwall.games || [], c = gmCfg(st), cur = c.fmt === 'ww' ? 'ww' + T.ww : c.fmt;
     const opt = (v, l) => '<option value="' + v + '"' + (v === cur ? ' selected' : '') + '>' + esc(l) + '</option>';
-    let h = '<label>Game: <select id="gmFmt">' + (st.game ? '<optgroup label="Our own games (you see every answer)">' + Object.keys(GF).filter(fmtOk).map(k => opt(k, GF[k][0] + (k === 'roulette' ? ' (casino look, adults only)' : k === 'bet' ? ' (stakes, points only; switched on for this course)' : ''))).join('') + '</optgroup>' : '') +
-      (g.length ? '<optgroup label="Wordwall (reward round)">' + g.map((x, i) => opt('ww' + i, 'Wordwall: ' + x.label)).join('') + '</optgroup>' : '') + '</select></label>';
+    let h = '<label>Game: <select id="gmFmt">' + (st.game ? '<optgroup label="Our games">' + Object.keys(GF).filter(k => fmtOk(k) || k === 'bet').map(k => fmtOk(k) ? opt(k, GF[k][0]) : '<option value="bet" disabled>' + GF[k][0] + ' \u00b7 OFF</option>').join('') + '</optgroup>' : '') +
+      (g.length ? '<optgroup label="Wordwall">' + g.map((x, i) => opt('ww' + i, 'Wordwall: ' + x.label)).join('') + '</optgroup>' : '') + '</select></label>';
     if (c.fmt !== 'ww') return h + (c.fmt === 'roulette' ? '<span class="lookfix" title="Roulette has its own look: the roulette table with a painted host. Casino looks are for adult students only; this lesson has them switched on.">Look: Roulette table (fixed)</span>' : c.fmt === 'wheel' ? '<span class="lookfix" title="The painted looks clash with the wheel, so it always uses Plain.">Look: Plain (fixed for the wheel)</span>' : '<label>Look: <select id="gmLook">' + looksFor(c.fmt).map(k => '<option value="' + k + '"' + (k === c.look ? ' selected' : '') + '>' + LOOKS[k] + '</option>').join('') + '</select></label>' + (c.fmt === 'show' ? '<label class="sw"><input type="checkbox" id="gmBonus"' + (c.bonus ? ' checked' : '') + '> Bonus round after every fourth question</label>' : '')) +
       '<button type="button" class="btn" id="gmRestart" title="Gives the student a fresh round of this game. Finished rounds stay in the list and in the saved file.">Restart the student\u2019s game</button>' +
-      '<button type="button" class="btn' + (trialOn(st) ? ' pri' : '') + '" id="gmTry" title="The game as the student plays it, only on this page. Nothing is sent to the student and nothing goes into the record.">' + (trialOn(st) ? 'Back to the answers' : 'Play it yourself') + '</button><span class="gmsg1" id="gmMsg" role="status">' + (trialOn(st) ? 'You are playing alone. The student does not see this, and it is not saved.' : '') + '</span>';
+      '<button type="button" class="btn' + (trialOn(st) ? ' pri' : '') + '" id="gmTry" title="The game as the student plays it, only on this page. Nothing is sent to the student and nothing goes into the record.">' + (trialOn(st) ? 'Stop playing' : 'Play it yourself (private)') + '</button>' + (trialOn(st) ? '<div class="alone"><b>Only you see this game</b><span>It isn\u2019t on the student\u2019s screen, and it isn\u2019t saved.</span><button type="button" class="btn pri" id="gmSend">Send this game to the student</button></div>' : '') + '<span class="gmsg1" id="gmMsg" role="status"></span>';
     return h + (g.length
       ? '<p><a target="_blank" rel="noopener" href="' + esc(g[T.ww] ? g[T.ww].url : '#') + '">Open this game yourself</a>' + (UNIT.wordwall.results ? ' · <a target="_blank" rel="noopener" href="' + esc((g[T.ww] && g[T.ww].results) || UNIT.wordwall.results) + '">Wordwall results page</a>' : '') + '</p>'
       : '<p class="warn">No Wordwall game has been set for this lesson yet.</p>') +
@@ -1557,7 +1610,7 @@
         out.stages.push({ ...base, game: { rounds: hist, unfinished: live }, wordwallScore: T.wwScore || '' });
         if (!hist.length && !live) continue;
         lines.push('## ' + st.nav);
-        const roundLines = (r, label) => { lines.push(label + ' · ' + GF[r.fmt][0] + ' · score ' + r.got + '/' + r.max + (r.points === undefined ? '' : ' · ' + r.points + ' points') + (r.wrong ? ' · ' + r.wrong + ' wrong' : '') + (r.at ? ' · ' + hhmm(r.at) : '')); r.answers.forEach(x => lines.push('- ' + x.def + ' → ' + (x.his || '(no answer)') + (x.his === x.key ? '' : '  (key: ' + x.key + ')'))); };
+        const roundLines = (r, label) => { lines.push(label + ' · ' + GF[r.fmt][0] + ' · score ' + r.got + '/' + r.max + (r.points === undefined ? '' : ' · ' + r.points + (r.fmt === 'bet' ? ' in chips' : ' points')) + (r.wrong ? ' · ' + r.wrong + ' wrong' : '') + (r.at ? ' · ' + hhmm(r.at) : '')); r.answers.forEach(x => lines.push('- ' + x.def + ' → ' + (x.his || '(no answer)') + (x.his === x.key ? '' : '  (key: ' + x.key + ')'))); };
         hist.forEach((r, i) => roundLines(r, 'Round ' + (i + 1))); if (live) roundLines(live, 'Unfinished round');
         lines.push(''); continue;
       }
@@ -1666,8 +1719,11 @@
       $$('[data-gsc]').forEach(el => { const gs = stageById(el.dataset.gsc), s = gmLive(gs), hist = Object.values((T.gmHist || {})[gs.id] || {}), D = s ? gmDerive(gs, s, gmVerdict(gs, s)) : null, last = hist[hist.length - 1]; el.textContent = D && (s.log.length || D.placed) ? D.got + '/' + D.max : last ? last.got + '/' + last.max : ''; });
       const stu = $('#stu'); if (stu) {
         if (viewAs && !stageById(T.stage) && !finishing && joinSeen !== !!R.joined) paint();      // the student has just joined: show the same waiting screen
-        const online = Date.now() - rAt < 9000, sv = stageById(R.view);
-        stu.innerHTML = (online ? '<b class="on">Online</b>' : '<b class="off">Not connected</b>') + (R.joined ? '' : ' · has not pressed Join yet') + ' · On the student’s screen: ' + esc(sv ? sv.nav : 'waiting screen') + (studentVideoLine() ? ' · ' + esc(studentVideoLine()) : '');
+        const online = Date.now() - rAt < 9000, sv = stageById(R.view), k = lag(), al = $('#lag'), asl = $('.asl[data-asl]', app);
+        if (al) { const h = k ? lagHtml(k) : ''; if (al._h !== h) { al._h = h; al.innerHTML = h; al.className = 'lag ' + k; al.hidden = !h; } }
+        if (asl) { const tx = k ? 'NOT on the student\u2019s screen now. This is what the student sees after catching up' : 'This is exactly what the student sees now' + (T.stage ? '' : ' (no stage opened yet)'); if (asl.textContent !== tx) asl.textContent = tx; }
+        const gm = $('#gmMsg'); if (gm && gmSent && !trial) { const st = stageById(T.stage); if (gmSent !== T.stage) gmSent = null; else if (!k && ((R.gm || {})[gmSent] || {}).key === gmCfg(st).fmt + ':' + gmCfg(st).n) { gm.textContent = '\u2713 The student\u2019s screen shows the new round of ' + GF[gmCfg(st).fmt][0] + '.'; } else gm.textContent = k && k !== 'late' ? 'Not sent yet: ' + LAG[k].toLowerCase() + '.' : 'Sending the new round \u2026'; }
+        stu.innerHTML = (online ? '<b class="on">Online</b>' : '<b class="off">Not connected</b>') + (R.joined ? '' : ' · has not pressed Join yet') + (online ? ' · On the student’s screen: ' : ' · Last on the student’s screen: ') + esc(sv ? sv.nav : 'waiting screen') + (studentVideoLine() ? ' · ' + esc(studentVideoLine()) : '');
       }
     }
   }
@@ -1684,6 +1740,7 @@
       document.body.insertBefore(bar, $('#videoHost'));
       $('button', bar).onclick = () => { born = Date.now(); passive = false; bar.remove(); push(0); };
     } else if (!passive && bar) bar.remove();
+    if (ROLE === 'teacher' && VER && R.ver > VER && Date.now() - rAt < 9000 && !$('#newer')) { const nb = document.createElement('div'); nb.id = 'newer'; nb.className = 'twice'; nb.innerHTML = 'The student has a newer version of this lesson. <button type="button" class="btn">Reload this page</button>'; document.body.insertBefore(nb, $('#videoHost')); $('button', nb).onclick = () => location.replace(location.pathname + '?u=' + R.ver + location.hash); }
     if (ROLE === 'teacher') { const c = $('#clock'); if (c) c.textContent = T.started ? mmss((Date.now() - T.started) / 1000) : '0:00'; }
   }
   setInterval(() => { paintStatus(); if (ROLE === 'teacher') fillAll(); else gmRefresh(); }, 1000);
