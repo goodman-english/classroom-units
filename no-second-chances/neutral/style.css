@@ -479,3 +479,4 @@ body.teacher .top .unit{min-width:0;white-space:nowrap;overflow:hidden;text-over
 /* the teacher page is set larger and has the stage list beside it, so the phrases go under the task there */
 body.teacher .task{grid-template-columns:minmax(0,1fr)}body.teacher .phr{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:4px 20px}body.teacher .phr h3{grid-column:1/-1;margin:0}body.teacher .phr h4{grid-row:2}body.teacher .phr ul{grid-row:3}
 .nv .nm{flex:1 1 8.6em;min-width:min-content}
+.gmsg1{flex:1 1 100%;font-size:14px;color:var(--muted)}.gmsg1:empty{display:none}

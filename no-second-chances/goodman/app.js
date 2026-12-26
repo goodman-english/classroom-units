@@ -589,8 +589,16 @@
     if (!plain) for (let i = N - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [order[i], order[j]] = [order[j], order[i]]; }
     return { key, u: plain ? '0' : Math.random().toString(36).slice(2, 8), order, log: [], ack: 0, place: {}, sent: false, cur: null, rot: 0, landed: true, at: 0, go: !!plain };   // go: false until the student presses Start
   }
+  // the teacher can play a game alone ("Play it yourself"): the round lives only on this page; it is not sent, not saved and not in the record
+  let trial = null;
+  const trialOn = st => ROLE === 'teacher' && !viewAs && !!trial && trial.id === st.id && gmCfg(st).fmt !== 'ww', player1 = () => ROLE === 'student' || !!trial;
+  const gmSeen = st => ROLE === 'student' ? (G.gm || {})[st.id] : trial && trial.id === st.id ? gmVerdict(st, trial.s, true) : null;     // what the player's page knows: right and wrong so far
+  const gmRound = st => ROLE === 'student' ? S.gm[st.id] : trial && trial.id === st.id ? trial.s : null;
+  const gmKeep = () => { if (ROLE === 'student') { save('S', S); push(0); } };
+  const gmMode = st => ROLE === 'student' ? 'student' : viewAs ? 'preview' : trialOn(st) ? 'trial' : 'teacher';
   function gmEnsure(st, vd) {    // student: a fresh round whenever the teacher changes the game or restarts it
-    const key = vd.fmt + ':' + vd.n; let s = S.gm[st.id];
+    const key = vd.fmt + ':' + vd.n; let s = gmRound(st);
+    if (ROLE === 'teacher') { if (!s || s.key !== key) { s = trial.s = gmNew(key, st.game.defs.length); gmSel = null; } return s; }
     if (!s || s.key !== key) { s = S.gm[st.id] = gmNew(key, st.game.defs.length); gmSel = null; save('S', S); push(0); }
     return s;
   }
@@ -615,10 +623,10 @@
     o.got = o.right; return o;
   }
   // teacher: mark the student's moves. Only right/wrong travels, plus the answer to an item that is already closed.
-  function gmVerdict(st, s) {
+  function gmVerdict(st, s, own) {
     const c = gmCfg(st), o = { fmt: c.fmt, n: c.n, look: c.look };
     if (c.fmt === 'ww' || !st.game) return o;
-    const K = gmKey(st), ended = !!T.ended[st.id];
+    const K = gmKey(st), ended = !own && !!T.ended[st.id];
     if (s && s.key === c.fmt + ':' + c.n) {
       o.id = gmId(s); o.k = {};
       o.v = s.log.map(([d, w]) => K[d] === w ? 1 : 0);
@@ -650,7 +658,7 @@
   let actx = null, gmSel = null, gmDrag = null, landT = 0, introId = '', introAt = 0;
   const sndOn = () => localStorage.getItem('gcu:snd') !== '0';
   function tone(kind) {
-    if (ROLE !== 'student' || !sndOn() || !actx) return;
+    if (!player1() || !sndOn() || !actx) return;
     try {
       const seq = kind === 'ok' ? [[660, 0, .12], [880, .11, .2]] : kind === 'no' ? [[220, 0, .16], [185, .14, .24]] : kind === 'land' ? [[784, 0, .1], [1175, .09, .34]] : [[523, 0, .12], [659, .12, .12], [784, .24, .3]];
       seq.forEach(([f, t, d]) => {
@@ -664,15 +672,15 @@
   // a few seconds of music made here (no sound files), one piece for each painted look; it follows the student's own tap on Start
   // the short score of a painted look: a real recording (Pixabay, see "game looks\scores from Pixabay"); if it cannot play, the tones below
   const SCORES = { daylight: 'looks/score-daylight.mp3', library: 'looks/score-library.mp3', night: 'looks/score-night.mp3' }, scoreEl = {};
-  function scoreLoad(look) { if (ROLE !== 'student' || !SCORES[look] || scoreEl[look]) return; try { const a = new Audio(SCORES[look]); a.preload = 'auto'; a.volume = .8; scoreEl[look] = a; } catch (e) { } }
+  function scoreLoad(look) { if (!player1() || !SCORES[look] || scoreEl[look]) return; try { const a = new Audio(SCORES[look]); a.preload = 'auto'; a.volume = .8; scoreEl[look] = a; } catch (e) { } }
   function scoreStop() { for (const a of Object.values(scoreEl)) try { a.pause(); } catch (e) { } }
   function score(look) {
-    if (ROLE !== 'student' || !sndOn()) return;
+    if (!player1() || !sndOn()) return;
     scoreLoad(look); const a = scoreEl[look]; if (!a) return scoreSynth(look);
     try { scoreStop(); a.currentTime = 0; const p = a.play(); if (p && p.catch) p.catch(() => scoreSynth(look)); } catch (e) { scoreSynth(look); }
   }
   function scoreSynth(look) {
-    if (ROLE !== 'student' || !sndOn() || !actx) return;
+    if (!player1() || !sndOn() || !actx) return;
     try {
       if (actx.state === 'suspended') actx.resume();
       const t0 = actx.currentTime + .05, out = actx.createGain(), dl = actx.createDelay(1), fb = actx.createGain(), lp = actx.createBiquadFilter(), wet = actx.createGain();
@@ -704,7 +712,7 @@
     } catch (e) { }
   }
   function wheelTicks() {                // the clicks of the wheel as it slows down
-    if (ROLE !== 'student' || !sndOn() || !actx) return;
+    if (!player1() || !sndOn() || !actx) return;
     try {
       const t0 = actx.currentTime, N = 34, T = 3.35;
       for (let k = 1; k <= N; k++) {
@@ -858,7 +866,7 @@
   const RSFX = { roll: 'looks/roulette-roll.mp3' }, rsfxEl = {};   // roll: "Spinning roulette wheel" by spinopel (Pixabay), cut to 6.3 s; the ball drops at about 4.1 s
   function rsfxStop() { for (const a of Object.values(rsfxEl)) try { a.pause(); } catch (e) { } }
   function rsfx(name, synth) {
-    if (ROLE !== 'student' || !sndOn()) return;
+    if (!player1() || !sndOn()) return;
     if (RSFX[name]) { try { const a = rsfxEl[name] || (rsfxEl[name] = new Audio(RSFX[name])); a.currentTime = 0; a.volume = .85; const p = a.play(); if (p && p.catch) p.catch(synth); return; } catch (e) { } }
     synth();
   }
@@ -866,7 +874,7 @@
   const RLV = {}; let rlvQ = [], rlvCur = null;
   function rlvStop() { rlvQ = []; if (rlvCur) try { rlvCur.pause(); } catch (e) { } rlvCur = null; }
   function rlvNext() { const f = rlvQ.shift(); if (!f) { rlvCur = null; return; } try { const a = RLV[f] || (RLV[f] = new Audio('looks/croupier-' + f + '.mp3')); rlvCur = a; a.currentTime = 0; a.onended = rlvNext; a.onerror = rlvNext; const p = a.play(); if (p && p.catch) p.catch(() => { rlvCur = null; rlvQ = []; }); } catch (e) { rlvCur = null; } }
-  function rlSpeak(k) { if (ROLE !== 'student' || !sndOn()) return; const [key, num] = k.split(':'); rlvStop(); rlvQ = key === 'clue' ? (+num >= 1 && +num <= 36 ? ['no-' + num] : []).concat(['say-clue']) : ['say-' + key]; rlvNext(); }
+  function rlSpeak(k) { if (!player1() || !sndOn()) return; const [key, num] = k.split(':'); rlvStop(); rlvQ = key === 'clue' ? (+num >= 1 && +num <= 36 ? ['no-' + num] : []).concat(['say-clue']) : ['say-' + key]; rlvNext(); }
   function rlRollSynth() {
     if (!actx) return;
     try {
@@ -887,7 +895,7 @@
   function gmBoardHtml(st) {
     const c = gmCfg(st), s = gmLive(st), K = gmKey(st), defs = st.game.defs, N = defs.length, D = s ? gmDerive(st, s, gmVerdict(st, s)) : null;
     let h = '<div class="gboard"><div class="gbh"><b>' + GF[c.fmt][0] + '</b>';
-    if (!s) h += '<span>The student has not opened this game yet.</span>';
+    if (!s) h += '<span>' + (Date.now() - rAt < 9000 ? 'The student has not opened this game yet.' : 'No student is connected yet. The student starts the game on the student page with \u201cStart playing\u201d. To try it here, press \u201cPlay it yourself\u201d.') + '</span>';
     else if (s.go === false) h += '<span>The student is on the opening screen and has not pressed \u201cStart playing\u201d yet.</span>';
     if (s && s.go !== false) h += '<span>' + (c.fmt === 'match' ? D.placed + ' of ' + N + ' placed \u00b7 ' + (s.sent ? 'sent' : 'not sent yet') : c.fmt === 'find' ? D.right + ' of ' + N + ' matched \u00b7 lives left: ' + D.lives : Object.keys(D.tries).length + ' of ' + N + ' answered') + '</span>' +
       (c.fmt === 'match' && !s.sent ? '' : '<span class="gok">' + D.right + ' right</span><span class="gno">' + D.wrong + ' wrong</span>') + (D.done ? '<span class="tag end">round finished</span>' : '') + '<span class="score">Score now: ' + D.got + ' / ' + N + '</span>';
@@ -910,18 +918,18 @@
       const h = gmBoardHtml(st); if (box._sig !== h) { box._sig = h; box.innerHTML = h; }
       return;
     }
-    let s, vd, ended;
-    if (mode === 'student') { vd = (G.gm || {})[st.id]; ended = !!G.ended[st.id]; if (!vd || !fmtOk(vd.fmt)) return clear(); s = gmEnsure(st, vd); }
+    const live = mode === 'student' || mode === 'trial'; let s, vd, ended;
+    if (live) { vd = gmSeen(st); ended = mode === 'student' && !!G.ended[st.id]; if (!vd || !fmtOk(vd.fmt)) return clear(); s = gmEnsure(st, vd); }
     else { s = gmLive(st); vd = gmVerdict(st, s); ended = !!T.ended[st.id]; if (vd.fmt === 'ww') return clear(); if (!s) s = gmNew(vd.fmt + ':' + vd.n, st.game.defs.length, true); }
-    const D = gmDerive(st, s, vd), late = mode === 'student' && D.pending && Date.now() - (s.at || 0) > 4000;
-    const sig = JSON.stringify([s, vd, ended, late, mode === 'student' ? gmSel : 0, sndOn()]);
+    const D = gmDerive(st, s, vd), late = live && D.pending && Date.now() - (s.at || 0) > 4000;
+    const sig = JSON.stringify([s, vd, ended, late, mode, live ? gmSel : 0, sndOn()]);
     if (box._sig === sig) return;
     const id = gmId(s), fresh = box._id === id && D.v.length > (box._v || 0) ? D.v.length - 1 : -1, newDef = box._id !== id || box._cur !== D.cur;
     const sentNow = box._id === id && D.fmt === 'match' && D.done && !box._done;
     const look = lookOf(D.fmt, vd.look);
-    if (D.fmt === 'roulette') { rlPreload(); if (mode === 'student' && !rsfxEl.roll) try { rsfxEl.roll = new Audio(RSFX.roll); rsfxEl.roll.preload = 'auto'; } catch (e) { } }
-    if (mode === 'student' && s.go === false) scoreLoad(look);
-    const opening = mode === 'student' && introId === id && box._intro !== id && Date.now() - introAt < 900; if (opening) box._intro = id;
+    if (D.fmt === 'roulette') { rlPreload(); if (live && !rsfxEl.roll) try { rsfxEl.roll = new Audio(RSFX.roll); rsfxEl.roll.preload = 'auto'; } catch (e) { } }
+    if (live && s.go === false) scoreLoad(look);
+    const opening = live && introId === id && box._intro !== id && Date.now() - introAt < 900; if (opening) box._intro = id;
     box.innerHTML = '<div class="gm look-' + look + (mode === 'preview' ? ' ro' : '') + (s.go === false && !ended ? ' pre' : '') + (opening ? ' opening' : '') + '" data-fmt="' + D.fmt + '">' + (ANIM['fx' + look] ? '<canvas class="gfx" data-art="fx' + look + '" aria-hidden="true"></canvas>' : '') + gmHtml(st, s, vd, D, ended, { fresh, newDef, late, ro: mode === 'preview', pose: box._pose }) + '</div>';
     { const cr = $('.rlcr', box); box._pose = cr ? cr.dataset.pose : ''; const h = $('.rlhost', box), k = h ? h.dataset.say : ''; if (k && k !== box._say && mode !== 'preview') rlSpeak(k); box._say = k; }
     if (mode === 'preview') $$('button', box).forEach(b => { b.disabled = true; });
@@ -931,7 +939,7 @@
       g.style.transition = 'transform 3.5s cubic-bezier(.12,.72,.1,1)'; g.style.transform = 'rotate(' + s.rot + 'deg)';
     }
     box._sig = sig; box._id = id; box._v = D.v.length; box._cur = D.cur; box._rot = s.rot; box._done = D.done;
-    if (mode === 'student') {
+    if (live) {
       if (fresh >= 0) tone(D.v[fresh] ? 'ok' : 'no'); else if (sentNow) tone('end');
       const fin = $('.gdone', box) || (D.fmt === 'match' && D.done);
       if (fin && box._fin !== id && D.got >= D.N * .75 && (fresh >= 0 || sentNow || box._seenLive === id)) {   // a little shower of paper for a good round
@@ -941,19 +949,19 @@
       }
       if (fin) box._fin = id; else box._seenLive = id;
       if (isWh(D.fmt) && s.cur !== null && !s.landed) {     // the definition appears when the wheel has stopped
-        clearTimeout(landT); landT = setTimeout(() => { const s2 = S.gm[st.id]; if (s2 && gmId(s2) === id && !s2.landed) { s2.landed = true; save('S', S); push(0); tone('land'); gmRefresh(); } }, Math.max(200, (D.fmt === 'roulette' ? RL.T + 250 : 3700) - (Date.now() - (s.at || 0))));
+        clearTimeout(landT); landT = setTimeout(() => { const s2 = gmRound(st); if (s2 && gmId(s2) === id && !s2.landed) { s2.landed = true; gmKeep(); tone('land'); gmRefresh(); } }, Math.max(200, (D.fmt === 'roulette' ? RL.T + 250 : 3700) - (Date.now() - (s.at || 0))));
       }
     }
   }
-  function gmRefresh() { const root = $('.stage', app); if (!root) return; const st = stageById(root.dataset.stage); if (isGame(st)) gmPaint(root, st, ROLE === 'student' ? 'student' : viewAs ? 'preview' : 'teacher'); }
+  function gmRefresh() { const root = $('.stage', app); if (!root) return; const st = stageById(root.dataset.stage); if (isGame(st)) gmPaint(root, st, gmMode(st)); }
   function gmPlace(s, d, w) { if (w) { for (const k of Object.keys(s.place)) if (s.place[k] === w) delete s.place[k]; s.place[d] = w; } else delete s.place[d]; }
   function gmClick(st, b) {      // student: every move is saved, sent and drawn at once
-    const vd = (G.gm || {})[st.id], a = b.dataset.g; if (!vd || !fmtOk(vd.fmt)) return;
+    const vd = gmSeen(st), a = b.dataset.g; if (!vd || !fmtOk(vd.fmt)) return;
     if (!actx && sndOn()) { try { actx = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { } }
     if (a === 'snd') { localStorage.setItem('gcu:snd', sndOn() ? '0' : '1'); if (!sndOn()) { scoreStop(); rsfxStop(); rlvStop(); } gmRefresh(); return; }
-    if (G.ended[st.id]) return;
+    if (ROLE === 'student' && G.ended[st.id]) return;
     const s = gmEnsure(st, vd), D = gmDerive(st, s, vd), N = D.N;
-    if (a === 'again') { S.gm[st.id] = gmNew(s.key, N); S.gm[st.id].go = true; gmSel = null; }
+    if (a === 'again') { const s1 = gmNew(s.key, N); s1.go = true; if (ROLE === 'student') S.gm[st.id] = s1; else trial.s = s1; gmSel = null; }
     else if (a === 'start') { if (s.go !== false) return; s.go = true; introId = gmId(s); introAt = Date.now(); score(lookOf(D.fmt, vd.look)); }
     else if (a === 'opt') { const d = +b.dataset.d; if (D.tries[d] || D.pending) return; s.log.push([d, b.dataset.w]); s.at = Date.now(); }
     else if (a === 'next') { if (D.fmt === 'quiz') { if (s.log.length > s.ack && !D.pending) s.ack++; } else s.cur = null; }
@@ -963,7 +971,7 @@
         if (D.fmt === 'roulette') {      // no pointer: the wheel turns one way, the ball the other, and the ball settles on the number
           const j = open[Math.floor(Math.random() * open.length)];
           s.r0 = s.rot || 0; s.rot = s.r0 - (540 + Math.floor(Math.random() * 360)); s.pj = s.bj == null ? null : s.bj; s.bj = j; s.cur = s.order[j]; s.landed = false; s.at = Date.now(); rsfx('roll', rlRollSynth);
-          save('S', S); push(0); gmRefresh(); return;
+          gmKeep(); gmRefresh(); return;
         }
         const j = open[Math.floor(Math.random() * open.length)], centre = (j + .5) * 360 / N + (Math.random() - .5) * (360 / N) * .6;
         s.rot = s.rot + 1440 + (((90 - centre - s.rot) % 360) + 360) % 360; s.cur = s.order[j]; s.landed = false; s.at = Date.now(); wheelTicks();   // the pointer is on the right
@@ -974,15 +982,15 @@
     else if (a === 'box') { if (s.sent) return; gmPlace(s, +b.dataset.d, gmSel); gmSel = null; }
     else if (a === 'send') { if (!D.placed || s.sent) return; s.sent = true; s.at = Date.now(); }
     else return;
-    save('S', S); push(0); gmRefresh();
+    gmKeep(); gmRefresh();
   }
   function gmWire(stage, st) {   // student: drag and drop for Match up (tapping works too)
     stage.addEventListener('dragstart', e => { const t = e.target.closest && e.target.closest('.gtray .gtile'); if (!t) return; gmDrag = t.dataset.w; try { e.dataTransfer.setData('text/plain', gmDrag); e.dataTransfer.effectAllowed = 'move'; } catch (x) { } });
     stage.addEventListener('dragover', e => { const bx = e.target.closest && e.target.closest('.gbox'); if (bx && gmDrag) { e.preventDefault(); bx.classList.add('over'); } });
     stage.addEventListener('dragleave', e => { const bx = e.target.closest && e.target.closest('.gbox'); if (bx) bx.classList.remove('over'); });
     stage.addEventListener('drop', e => {
-      const bx = e.target.closest && e.target.closest('.gbox'), vd = (G.gm || {})[st.id]; if (!bx || !gmDrag || !vd || G.ended[st.id]) return;
-      e.preventDefault(); const s = gmEnsure(st, vd); if (!s.sent) { gmPlace(s, +bx.dataset.d, gmDrag); gmSel = null; save('S', S); push(0); }
+      const bx = e.target.closest && e.target.closest('.gbox'), vd = gmSeen(st); if (!bx || !gmDrag || !vd || (ROLE === 'student' && G.ended[st.id])) return;
+      e.preventDefault(); const s = gmEnsure(st, vd); if (!s.sent) { gmPlace(s, +bx.dataset.d, gmDrag); gmSel = null; gmKeep(); }
       gmDrag = null; gmRefresh();
     });
     stage.addEventListener('dragend', () => { gmDrag = null; });
@@ -1151,7 +1159,7 @@ const cv1 = coverStage();
     showVideo(st.type === 'video' && !viewAs && !finishing);
     // wiring
     $('#ptBtn').onclick = () => { pointOn = !pointOn; document.body.classList.toggle('pointing', pointOn); if (!pointOn && T.point) { T.point = null; commit(); } else paint(); };
-    const goTo = id => { finishing = false; T.closed = 0; viewId = id; if (T.follow !== false && T.stage && T.stage !== id) { T.stage = id; commit(); } else paint(); };
+    const goTo = id => { finishing = false; if (trial) { trial = null; clearTimeout(landT); scoreStop(); rsfxStop(); rlvStop(); } T.closed = 0; viewId = id; if (T.follow !== false && T.stage && T.stage !== id) { T.stage = id; commit(); } else paint(); };
     $$('[data-go]').forEach(b => b.onclick = () => goTo(b.dataset.go));
     const fo = $('#follow'); if (fo) fo.onchange = () => { T.follow = fo.checked; if (fo.checked && T.stage && T.stage !== st.id) T.stage = st.id; commit(); };
     $('#sendHere').onclick = () => { if (T.stage === st.id) T.focus = Date.now(); T.stage = st.id; if (!T.started) T.started = Date.now(); commit(); };
@@ -1176,7 +1184,9 @@ const cv1 = coverStage();
     const gcf = () => (T.gm[st.id] = T.gm[st.id] || (c => ({ fmt: c.fmt, n: c.n }))(gmCfg(st)));
     const wsel = $('#gmFmt'); if (wsel) wsel.onchange = () => { const v = wsel.value, c = gcf(); if (v.slice(0, 2) === 'ww') { T.ww = +v.slice(2); c.fmt = 'ww'; } else c.fmt = v; commit(); };
     const glk = $('#gmLook'); if (glk) glk.onchange = () => { gcf().look = glk.value; commit(); };
-    const grs = $('#gmRestart'); if (grs) grs.onclick = () => { const c = gcf(); c.n = (c.n || 1) + 1; delete T.ended[st.id]; commit(); };
+    const grs = $('#gmRestart'); if (grs) grs.onclick = () => { const c = gcf(); c.n = (c.n || 1) + 1; delete T.ended[st.id]; const on = Date.now() - rAt < 9000; commit(); const m = $('#gmMsg'); if (m && !trialOn(st)) m.textContent = on ? 'The student has a fresh round.' : 'No student is connected, so nothing changes on the screen. To try the game now, press \u201cPlay it yourself\u201d.'; };
+    const gty = $('#gmTry'); if (gty) gty.onclick = () => { trial = trialOn(st) ? null : { id: st.id, s: null }; gmSel = null; if (!trial) { clearTimeout(landT); scoreStop(); rsfxStop(); rlvStop(); } paint(); };
+    if (trialOn(st)) { const sg = $('.stage', app); if (sg) { gmWire(sg, st); sg.addEventListener('click', e => { const gb = e.target.closest('[data-g]'); if (gb && !gb.disabled) gmClick(st, gb); }); } }
     const wsc = $('#wwScore'); if (wsc) wsc.oninput = () => { T.wwScore = wsc.value; save('T', T); };
     fillAll();
   }
@@ -1186,7 +1196,8 @@ const cv1 = coverStage();
     let h = '<label>Game: <select id="gmFmt">' + (st.game ? '<optgroup label="Our own games (you see every answer)">' + Object.keys(GF).filter(fmtOk).map(k => opt(k, GF[k][0] + (k === 'roulette' ? ' (casino look, adults only)' : ''))).join('') + '</optgroup>' : '') +
       (g.length ? '<optgroup label="Wordwall (reward round)">' + g.map((x, i) => opt('ww' + i, 'Wordwall: ' + x.label)).join('') + '</optgroup>' : '') + '</select></label>';
     if (c.fmt !== 'ww') return h + (c.fmt === 'roulette' ? '<span class="lookfix" title="Roulette has its own look: the roulette table with a painted host. Casino looks are for adult students only; this lesson has them switched on.">Look: Roulette table (fixed)</span>' : c.fmt === 'wheel' ? '<span class="lookfix" title="The painted looks clash with the wheel, so it always uses Plain.">Look: Plain (fixed for the wheel)</span>' : '<label>Look: <select id="gmLook">' + Object.keys(LOOKS).map(k => '<option value="' + k + '"' + (k === c.look ? ' selected' : '') + '>' + LOOKS[k] + '</option>').join('') + '</select></label>') +
-      '<button type="button" class="btn" id="gmRestart" title="Gives the student a fresh round of this game. Finished rounds stay in the list and in the saved file.">Restart game</button>';
+      '<button type="button" class="btn" id="gmRestart" title="Gives the student a fresh round of this game. Finished rounds stay in the list and in the saved file.">Restart the student\u2019s game</button>' +
+      '<button type="button" class="btn' + (trialOn(st) ? ' pri' : '') + '" id="gmTry" title="The game as the student plays it, only on this page. Nothing is sent to the student and nothing goes into the record.">' + (trialOn(st) ? 'Back to the answers' : 'Play it yourself') + '</button><span class="gmsg1" id="gmMsg" role="status">' + (trialOn(st) ? 'You are playing alone. The student does not see this, and it is not saved.' : '') + '</span>';
     return h + (g.length
       ? '<p><a target="_blank" rel="noopener" href="' + esc(g[T.ww] ? g[T.ww].url : '#') + '">Open this game yourself</a>' + (UNIT.wordwall.results ? ' · <a target="_blank" rel="noopener" href="' + esc((g[T.ww] && g[T.ww].results) || UNIT.wordwall.results) + '">Wordwall results page</a>' : '') + '</p>'
       : '<p class="warn">No Wordwall game has been set for this lesson yet.</p>') +
@@ -1236,7 +1247,7 @@ const cv1 = coverStage();
     const rec = T.rec || {}, gs = goalsStage(), ck = UNIT.stages.find(x => x.type === 'check'), rate = (st, g) => +((R.ans[(st || {}).id] || {})[g] || 0) || null;
     const seen = lessonStages().filter(s => statusOf(s) === 'done' || statusOf(s) === 'started');
     const out = { id: UNIT.id, unit: UNIT.title, record: UNIT.record || '', savedAt: new Date().toISOString(), course: rec.course !== undefined ? rec.course : UNIT.record || '', date: rec.date || localDay(), lessons: rec.lessons || '', students: String(rec.students || '').split(',').map(x => x.trim()).filter(Boolean), stop: rec.stop || stopText(),
-      sample: !!UNIT.sample, level: UNIT.level, minutesPlanned: UNIT.minutes, homework: ck && seen.includes(ck) ? ck.homework || '' : '', goals: (UNIT.goals || []).map(g => ({ id: g.id, goal: g.text, before: rate(gs, g.id), after: rate(ck, g.id), teacher: ck && T.crit[ck.id] && T.crit[ck.id][g.id] !== undefined ? CAN[T.crit[ck.id][g.id]] : '' })), leftOut: UNIT.leftOut || [], wordwallScore: T.wwScore || '', stages: [] };
+      sample: !!UNIT.sample, level: UNIT.level, minutesPlanned: UNIT.minutes, homework: ck && seen.includes(ck) ? ck.homework || '' : '', goals: (UNIT.goals || []).map(g => ({ id: g.id, goal: g.text, cefr: g.cefr || '', before: rate(gs, g.id), after: rate(ck, g.id), teacher: ck && T.crit[ck.id] && T.crit[ck.id][g.id] !== undefined ? CAN[T.crit[ck.id][g.id]] : '' })), leftOut: UNIT.leftOut || [], wordwallScore: T.wwScore || '', stages: [] };
     const lines = ['# ' + UNIT.title + ' – lesson record' + (UNIT.sample ? ' (sample lesson)' : ''), '', 'Course: ' + (out.course || '(not filled in)') + ' · Lesson: ' + (out.lessons || '(not filled in)') + ' · Date: ' + out.date, 'Students: ' + (out.students.join(', ') || '(not filled in)'), 'Stopped: ' + out.stop, ''];
     const list = (h, v) => { const x = lessonStages().filter(s => v.includes(statusOf(s))); if (x.length) lines.push(h + ': ' + x.map(s => s.nav).join('; ')); };
     list('Done', ['done']); list('Carried over', ['started', 'not reached']); list('Skipped (not offered again)', ['skipped']);
@@ -1350,7 +1361,7 @@ const cv1 = coverStage();
         }
         else if (foot && marked(st)) { const m = mark(st); foot.innerHTML = (R.sub[st.id] ? '<span class="tag">\u2713 Submitted</span>' : '<span class="tag wait">Not submitted yet</span>') + '<span class="score">Score now: ' + m.got + ' / ' + m.max + '</span>'; }
         else if (foot && OPEN.includes(st.type)) foot.innerHTML = T.ended[st.id] ? '' : R.sub[st.id] ? '<span class="tag done">\u2713 Submitted</span>' : '<span class="tag wait">Not submitted yet</span>';
-        if (isGame(st)) gmPaint(root, st, viewAs ? 'preview' : 'teacher');
+        if (isGame(st)) gmPaint(root, st, gmMode(st));
         const ww = $('[data-ww]', root), wwOn = isGame(st) && gmCfg(st).fmt === 'ww'; if (ww && wwOn !== !!ww.innerHTML) ww.innerHTML = wwOn ? '<p class="wait">The student plays the Wordwall game here. Ask the student to share this tab in the call; the game and the score box are above.</p>' : '';
         const trBox = $('[data-tr]', root);
         if (trBox && viewAs) { const want = T.tr[st.id] && st.transcriptPart ? '1' : ''; if (trBox.dataset.on !== want) { trBox.dataset.on = want; trBox.innerHTML = want ? '<details class="tr" open><summary>Transcript</summary><p>' + esc(UNIT.transcripts[st.transcriptPart]) + '</p></details>' : ''; } }
