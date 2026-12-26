@@ -1,3 +1,4 @@
+:root{color-scheme:only light}      /* a phone or browser in dark mode must not recolour the page: it made the white cards black */
 /* Live lesson pages. Two looks: the default colours, and body.brand-neutral at the end of this file. */
 :root{--teal:#0E8388;--tealD:#0A5458;--coral:#FB6A5A;--ink:#1E2A2E;--page:#FBF8F3;--line:#D9E6E5;--tealL:#E3F0F0;--ok:#1F8A4C;--okw:#E2F4E9;--bad:#B42318;--badw:#FBE5E2;--muted:#5B6E70;--r:10px}
 *{box-sizing:border-box;min-width:0}
@@ -705,7 +706,7 @@ body.mirror :is(button,input,textarea,select,a,.pick){pointer-events:none}.mvid{
 @media(max-width:345px){.gm.look-cards .gopt{font-size:12.5px;padding:0 4px}.gm.look-cards :is(.gopt i,.gopt em){font-size:17px;left:6px;top:5px}.gm.look-cards .gopt em{left:auto;top:auto;right:6px;bottom:5px}.gm.look-cards :is(.gopt i,.gopt em) .su{width:12px;height:12px}}
 .mback{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);z-index:3;border:0;border-radius:99px;background:var(--coral,#FB6A5A);color:#fff;font:700 15px Montserrat,system-ui,sans-serif;padding:11px 20px;box-shadow:0 6px 18px rgba(0,0,0,.35);cursor:pointer;white-space:nowrap}.shp[hidden]{display:none}
 /* a low laptop screen: smaller cards, so that the whole hand is in view */
-@media(min-width:761px){.low .gm.look-cards{--cw:min(20.5%,clamp(118px,calc((var(--uvh,1vh)*100 - 480px)/1.55),172px));padding-top:16px;padding-bottom:18px}.low .gm.look-cards .gdeal .gstake{margin-top:14px;padding-top:9px;padding-bottom:9px}.low .gm.look-cards .gdef{margin:0 0 12px;font-size:28px}.low .gm.look-cards .gopt{font-size:16px}}
+@media(min-width:761px){.low .gm.look-cards{--cw:min(20.5%,clamp(118px,calc((var(--uvh,1vh)*100 - 410px)/1.55),172px));padding-top:16px;padding-bottom:18px}.low .gm.look-cards .gdeal .gstake{margin-top:14px;padding-top:9px;padding-bottom:9px}.low .gm.look-cards .gdef{margin:0 0 12px;font-size:28px}.low .gm.look-cards .gopt{font-size:16px}}
 /* while a game runs, the page is the game: no title, on a phone no bar either, and everything on one screen */
 .gm{zoom:var(--gz,1)}.asStudent{margin-left:auto;margin-right:auto;box-sizing:border-box}
 body.play :is(.sh,figure.art,[data-foot],[data-tr],[data-ww]){display:none}body.play .stage{padding:0;border:0;background:none;box-shadow:none}
@@ -723,3 +724,13 @@ body.play.small .gm[data-fmt=match]{overflow:visible;overflow:clip}
 @media(max-height:500px) and (min-width:560px){body.play.small .gm:not(.look-cards) .gopts{grid-template-columns:1fr 1fr;gap:8px}body.play.small .gtiles{grid-template-columns:repeat(4,minmax(0,1fr))}body.play.small .gm:not(.look-cards) .gdef{margin:4px 0 8px}body.play.small .gmatch{grid-template-columns:minmax(0,1fr)}}
 /* the smallest phones: long words still fit on a card */
 @media(max-width:560px) and (max-height:700px),(max-height:500px) and (min-width:560px){body.play.small .gm.look-cards .gopt{font-size:13.5px;padding:0 5px}}
+/* the faces: plain white, the word large and dark in the middle. Its size follows the card and the longest word */
+.gm.look-cards .gopt,.look-cards .gbigc{background:#fff;color:#15181F}.gm.look-cards .gopt{container-type:inline-size;padding:0 4px;place-content:center stretch;place-items:center}
+.gm.look-cards .gopt>span{display:block;width:100%;font:500 16px/1.14 Georgia,"Noto Serif","Times New Roman",serif;font-size:min(calc(var(--cap,16)*1cqw),calc(94cqw/(var(--ln,8)*.53)));letter-spacing:0}
+.look-cards .gbigc{font-family:Georgia,"Noto Serif","Times New Roman",serif;font-weight:500}.look-cards .gbigc u{display:none}
+@media(min-width:1000px){html:not(.low) .gm.look-cards{--cw:min(21%,clamp(150px,calc((var(--uvh,1vh)*100 - 480px)/2),215px))}}
+/* one suit for each card, in all four corners; no letters, lighter type */
+.gm.look-cards .gopt :is(i,em){left:0;right:0;width:auto;display:flex;justify-content:space-between;padding:0 7cqw;font-size:0}.gm.look-cards .gopt i{top:7cqw;bottom:auto}.gm.look-cards .gopt em{bottom:7cqw;top:auto;transform:rotate(180deg)}
+.gm.look-cards .gopt :is(i,em) .su{width:15cqw;height:15cqw}
+.gm.look-cards .gopt:is(:nth-child(1),:nth-child(3)) :is(i,em),.gfan :is(.c0,.c2){color:#C8203F}.gm.look-cards .gopt:is(:nth-child(2),:nth-child(4)) :is(i,em),.gfan :is(.c1,.c3){color:#1B2230}
+.gm.look-cards .gopt>span{font-weight:400}.gm.look-cards .gdef,.gm.look-cards .gask{font-weight:600}.gm.look-cards :is(.gline b,.gopen .go1,.gemb b){font-weight:700}
