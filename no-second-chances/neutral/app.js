@@ -13,6 +13,9 @@
   const H = new URLSearchParams(location.hash.slice(1));
   const Q = new URLSearchParams(location.search);
   const room = H.get('r'), kRoom = H.get('k'), kTeach = H.get('t');
+  // the teacher's "Student view" is this very page in a frame with the size of the student's screen. It gets everything from the teacher page,
+  // sends nothing, saves nothing, makes no sound and can't be clicked. MV: what the student's own page says about itself
+  const MIRROR = ROLE === 'student' && H.get('mirror') === '1' && window.parent !== window, MV = { z: 1, snd: true, cal: false, mov: true, sy: 0 };
   const $ = (s, r) => (r || document).querySelector(s);
   const $$ = (s, r) => [...(r || document).querySelectorAll(s)];
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -49,8 +52,8 @@
 
   /* ---------- storage ---------- */
   const LS = 'gcu:' + room + ':' + ROLE;
-  const load = (k, d) => { try { return JSON.parse(localStorage.getItem(LS + ':' + k)) || d; } catch (e) { return d; } };
-  const save = (k, v) => { try { localStorage.setItem(LS + ':' + k, JSON.stringify(v)); } catch (e) { } };
+  const load = (k, d) => { if (MIRROR) return d; try { return JSON.parse(localStorage.getItem(LS + ':' + k)) || d; } catch (e) { return d; } };
+  const save = (k, v) => { if (MIRROR) return; try { localStorage.setItem(LS + ':' + k, JSON.stringify(v)); } catch (e) { } };
 
   /* ---------- state ---------- */
   // teacher's own state (what the student is allowed to see)
@@ -79,6 +82,7 @@
   // only one teacher page may lead: if the teacher link is open twice, the page opened last leads and the other one goes quiet
   const INST = Math.random().toString(36).slice(2); let born = Date.now(), passive = false;
   function netStart() {
+    if (MIRROR) { mirrorStart(); return; }
     if (LOCAL) {
       const ch = new BroadcastChannel('live-lesson:' + room);
       net.c = [{ publish: (t, body) => ch.postMessage({ t, body }) }]; net.up = [true];
@@ -106,7 +110,7 @@
       netIn(m);
     });
   }
-  function relink(ms) { if (!LOCAL) RELAYS.forEach((u, i) => { if (Date.now() - net.heard[i] > ms) link(i); }); }      // silent for too long: a fresh connection
+  function relink(ms) { if (!LOCAL && !MIRROR) RELAYS.forEach((u, i) => { if (Date.now() - net.heard[i] > ms) link(i); }); }      // silent for too long: a fresh connection
   function netIn(m) {
     if (!m || !m.n) return;
     if (ROLE === 'teacher' && m.type !== 's') {
@@ -118,7 +122,7 @@
     net.lastIn = m.n; net.inAt = Date.now(); receive(m);
   }
   async function sendMsg(obj) {
-    if (passive) return;
+    if (passive || MIRROR) return;
     if (ROLE === 'teacher') { obj.inst = INST; obj.born = born; }
     obj.n = net.lastOut = Math.max(Date.now(), net.lastOut + 1);
     const body = await seal(obj);
@@ -163,14 +167,47 @@
     return o;
   }
   function studentSnap() {
-    return { type: 's', ver: VER, hid: document.visibilityState === 'hidden', ans: S.ans, sub: S.sub, gm: S.gm, joined: S.joined, view: G.stage, vid: vidReport(), tr: Object.keys(G.tr) };
+    return { type: 's', ver: VER, hid: document.visibilityState === 'hidden', ans: S.ans, sub: S.sub, gm: S.gm, joined: S.joined, view: G.stage, vid: vidReport(), tr: Object.keys(G.tr), ph: phReport(),
+      ui: { w: document.documentElement.clientWidth, h: innerHeight, sy: Math.round(scrollY), z: +document.documentElement.style.getPropertyValue('--z') || 1, snd: sndOn(), cal: CALM.matches, mov: moveOn() } };
+  }
+  const phReport = () => ph ? { k: ph.k, id: ph.id, ms: ph.ms, key: ph.k + ph.at, el: Date.now() - ph.at, bon: bon ? { cards: bon.cards, pos: bon.pos, down: !!bon.down, won: bon.won, look: bon.look, cap: ($('.gbon .gcap', app) || {}).textContent || '' } : null } : null;
+  if (ROLE === 'student' && !MIRROR) { let sT = 0; const tell = () => { clearTimeout(sT); sT = setTimeout(() => push(0), 250); }; window.addEventListener('scroll', tell, { passive: true }); window.addEventListener('resize', tell); }
+  function mirrorStart() {
+    document.body.classList.add('mirror'); net.up = [true];
+    ['click', 'pointerdown', 'keydown', 'input', 'dragstart'].forEach(n => document.addEventListener(n, e => { e.preventDefault(); e.stopImmediatePropagation(); }, true));
+    window.addEventListener('message', e => {
+      if (e.source !== window.parent || e.origin !== location.origin || !e.data || !e.data.mir) return; const { t, s, tr } = e.data, before = sig();
+      Object.assign(MV, s.ui || {}); document.documentElement.style.setProperty('--z', MV.z); const zp = $('.zp'); if (zp) zp.textContent = Math.round(MV.z * 100) + '%'; calmSet();
+      S.ans = s.ans || {}; S.sub = s.sub || {}; S.gm = s.gm || {}; S.joined = !!s.joined; S.seen = { ...(t.reopen || {}) }; S.wipeSeen = t.wipe; S.focusSeen = t.focus; G = t; G.tr = tr; gAt = Date.now();
+      const p = s.ph; if (!p) { if (ph) phStop(); } else if (!ph || ph.key !== p.key) { phStop(); if (p.ms - p.el > 0 || p.k === 'bonus') { ph = { k: p.k, id: p.id, ms: p.ms, at: Date.now() - p.el, key: p.key }; if (p.k !== 'bonus') phT = setTimeout(phEnd, p.ms - p.el); } }
+      if (ph && p && p.bon) bon = { ...p.bon, T: [] };
+      if (before !== sig()) paint(); else fillAll(); gmRefresh();
+      if (ph && bon) $$('.gbon .gcd', app).forEach((c, i) => { c.style.setProperty('--p', bon.pos[i]); c.classList.toggle('down', bon.down && bon.won !== i); c.classList.toggle('won', bon.won === i); const m = $('.gbon .gcap', app); if (m && bon.cap) m.textContent = bon.cap; });
+      if (Math.abs(scrollY - MV.sy) > 4 && MV.sy !== mirSy) { mirSy = MV.sy; window.scrollTo({ top: MV.sy, behavior: 'smooth' }); }
+      paintStatus();
+    });
+    window.parent.postMessage('mirror-ready', location.origin);
+  }
+  let mirSy = -1;
+  // teacher: keeps the frame in its place. It stands outside #app, because a frame that is moved or drawn again would load again
+  const mir = { ready: false, last: '', h: 0 };
+  if (ROLE === 'teacher') { window.addEventListener('message', e => { const f = $('#mirror iframe'); if (f && e.source === f.contentWindow && e.origin === location.origin && e.data === 'mirror-ready') { mir.ready = true; mir.last = ''; mirrorPaint(); } }); window.addEventListener('resize', () => mirrorPaint()); }
+  function mirrorPaint() {
+    let m = $('#mirror'); const slot = viewAs && !finishing ? $('#mirslot') : null;
+    if (!slot) { if (m) m.remove(); mir.ready = false; return; }
+    if (!m) { m = document.createElement('div'); m.id = 'mirror'; m.innerHTML = '<iframe title="The student\u2019s screen" tabindex="-1"></iframe>'; mir.ready = false; document.body.appendChild(m); $('iframe', m).src = 'index.html?mirror#r=' + encodeURIComponent(room) + '&k=' + encodeURIComponent(kRoom) + '&mirror=1'; }
+    const u = R.ui || {}, w = Math.max(280, Math.min(2600, u.w || 1280)), h = Math.max(300, Math.min(2000, u.h || 760)), phone = w < 700, b = phone ? 12 : 8, r = slot.getBoundingClientRect(), Z = +document.documentElement.style.getPropertyValue('--z') || 1;
+    const k = Math.min(1, (r.width - 2 * b) / w, Math.max(.55, (innerHeight - 140) / h)), W = Math.round(w * k) + 2 * b, Ht = Math.round(h * k) + 2 * b, f = $('iframe', m);
+    mir.h = Ht / Z; slot.style.height = mir.h + 'px'; m.className = phone ? 'phone' : ''; m.style.cssText = 'left:' + (r.left + scrollX + (r.width - W) / 2) + 'px;top:' + (r.top + scrollY) + 'px;width:' + W + 'px;height:' + Ht + 'px';
+    f.style.cssText = 'width:' + w + 'px;height:' + h + 'px;transform:scale(' + k + ')';
+    if (mir.ready) { const d = { mir: 1, t: teacherSnap(), s: R, tr: {} }; Object.keys(T.tr).filter(x => T.tr[x]).forEach(x => { d.tr[x] = UNIT.transcripts[stageById(x).transcriptPart]; }); const j = JSON.stringify(d); if (j !== mir.last) { mir.last = j; f.contentWindow.postMessage(JSON.parse(j), location.origin); } }
   }
   let lastTrSent = 0;
   function receive(m) {
     if (ROLE === 'teacher' && m.type === 's') {
       const hadSub = JSON.stringify(R.sub), hadGm = JSON.stringify(R.gm || {});
       const gap = Date.now() - rAt > 5000;
-      R = { ver: m.ver, hid: !!m.hid, ans: m.ans || {}, sub: m.sub || {}, gm: m.gm || {}, joined: m.joined, view: m.view, vid: m.vid, tr: m.tr || [], at: Date.now() };
+      R = { ver: m.ver, hid: !!m.hid, ph: m.ph || null, ui: m.ui || R.ui, ans: m.ans || {}, sub: m.sub || {}, gm: m.gm || {}, joined: m.joined, view: m.view, vid: m.vid, tr: m.tr || [], at: Date.now() };
       rAt = Date.now(); save('R', R);
       // transcripts travel only when switched on, and are re-sent if the student lost them
       const missing = Object.keys(T.tr).filter(k => T.tr[k] && !R.tr.includes(k));
@@ -332,7 +369,7 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
   const drift = (i, t, sp, span) => (((i * 0.6180339 % 1) * span + t * sp) % span + span) % span;
   // devices can ask pages to keep still; the player may switch the movement of the games back on
   const CALM = window.matchMedia ? matchMedia('(prefers-reduced-motion: reduce)') : { matches: false };
-  const moveOn = () => !CALM.matches || localStorage.getItem('gcu:move') === '1';
+  const moveOn = () => MIRROR ? MV.mov : !CALM.matches || localStorage.getItem('gcu:move') === '1';
   const calmSet = () => document.documentElement.classList.toggle('calm', !moveOn());
   calmSet();
   // W: how the round stands, so that the picture can grow with it (a lantern, a star, a balloon, a lit window for each right answer)
@@ -434,13 +471,11 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
   function suit(c, i, x, y, z, rot) { c.save(); c.translate(x, y); c.rotate(rot || 0); c.scale(z, z); c.fill(suit.p[i] = suit.p[i] || new Path2D(SUITS[i])); c.restore(); } suit.p = [];
   ANIM.fxcards = (c, w, h, t) => {
     c.drawImage(kept('cards', w, h, k => {
-      const g = k.createRadialGradient(w / 2, h * .42, 20, w / 2, h * .42, Math.max(w, h) * .75); g.addColorStop(0, '#1F6F7A'); g.addColorStop(.55, '#0F3E52'); g.addColorStop(1, '#071C2E'); k.fillStyle = g; k.fillRect(0, 0, w, h);
-      k.strokeStyle = 'rgba(240,200,110,.13)'; k.lineWidth = 1; const s = 58; for (let x = -h; x < w + h; x += s) { k.beginPath(); k.moveTo(x, 0); k.lineTo(x + h, h); k.moveTo(x, 0); k.lineTo(x - h, h); k.stroke(); }
-      k.strokeStyle = 'rgba(240,200,110,.7)'; k.lineWidth = 2; k.strokeRect(9, 9, w - 18, h - 18); k.lineWidth = 1; k.strokeRect(15, 15, w - 30, h - 30);
-      k.fillStyle = 'rgba(240,200,110,.8)'; [[28, 28, 0], [w - 28, 28, 1], [w - 28, h - 28, 2], [28, h - 28, 3]].forEach(([x, y, i]) => suit(k, i, x, y, .75));
+      const g = k.createRadialGradient(w / 2, h * .42, 20, w / 2, h * .42, Math.max(w, h) * .74); g.addColorStop(0, '#2A8F5C'); g.addColorStop(.55, '#1B7146'); g.addColorStop(1, '#0C4229'); k.fillStyle = g; k.fillRect(0, 0, w, h);      // green felt, nothing else
+      let q = 7; const rnd = () => (q = (q * 16807) % 2147483647) / 2147483647; k.lineWidth = 1;
+      for (let i = 0; i < Math.min(26000, w * h / 26); i++) { const x = rnd() * w, y = rnd() * h, a = rnd() * TAU, l = 2 + rnd() * 3; k.strokeStyle = i % 2 ? 'rgba(210,255,215,.10)' : 'rgba(0,25,10,.17)'; k.beginPath(); k.moveTo(x, y); k.lineTo(x + Math.cos(a) * l, y + Math.sin(a) * l); k.stroke(); }
     }), 0, 0, w, h);
-    const hot = W.ph === 'open' || W.ph === 'end'; for (let i = 0; i < (hot ? 34 : 16); i++) { const x = (i * .618 % 1) * w + 16 * Math.sin(t * .4 + i), y = h - drift(i, t, (hot ? 46 : 11) + i % 5 * 5, h + 60) + 30; c.fillStyle = i % 4 === 1 || i % 4 === 2 ? 'rgba(255,120,130,' + (hot ? .5 : .2) + ')' : 'rgba(255,232,180,' + (hot ? .45 : .17) + ')'; suit(c, i % 4, x, y, .7 + i % 3 * .35, Math.sin(t * .7 + i) * .5); }
-    const cnt = Math.min(48, Math.round(W.pts / 10)), z = w < 620 ? .62 : 1, C = [CHIP[5], CHIP[10], CHIP[25], CHIP[100]]; for (let i = 0; i < cnt; i++) { const col = Math.floor(i / 8), side = col % 2, x = (side ? w - (46 + (col >> 1) * 52) * z : (46 + (col >> 1) * 52) * z), y = h - (30 + i % 8 * 8) * z; c.fillStyle = 'rgba(0,0,0,.35)'; c.beginPath(); c.ellipse(x, y + 5 * z, 23 * z, 9 * z, 0, 0, TAU); c.fill(); c.fillStyle = C[col % 4]; c.beginPath(); c.ellipse(x, y, 23 * z, 9 * z, 0, 0, TAU); c.fill(); c.strokeStyle = '#fff'; c.lineWidth = 2 * z; c.setLineDash([6 * z, 7 * z]); c.stroke(); c.setLineDash([]); }
+    const hot = W.ph === 'open' || W.ph === 'end'; for (let i = 0; i < (hot ? 34 : 0); i++) { const x = (i * .618 % 1) * w + 16 * Math.sin(t * .4 + i), y = h - drift(i, t, (hot ? 46 : 11) + i % 5 * 5, h + 60) + 30; c.fillStyle = i % 4 === 1 || i % 4 === 2 ? 'rgba(255,120,130,' + (hot ? .5 : .2) + ')' : 'rgba(255,232,180,' + (hot ? .45 : .17) + ')'; suit(c, i % 4, x, y, .7 + i % 3 * .35, Math.sin(t * .7 + i) * .5); }
   };
   ANIM.fxcover = (c, w, h, t) => {       // slow motes of gold and turquoise light
     c.clearRect(0, 0, w, h); c.globalCompositeOperation = 'lighter';
@@ -674,7 +709,7 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
   }
   // the player stays in one fixed place on the page (moving a video frame would reload it); it is only shown or hidden
   $('#videoHost').appendChild(dock); dock.hidden = true;
-  function showVideo(on) { dock.hidden = !on; if (on) ytLoad(); }
+  function showVideo(on) { dock.hidden = !on; if (on && MIRROR) $('#ytp').innerHTML = '<p class="mvid">The student\u2019s own copy of the video plays here.</p>'; else if (on) ytLoad(); }
 
   /* ---------- own games: Quiz, Find the match, Match up, Spin the wheel ----------
      One set of pairs feeds every format; the teacher picks the format. The student page has the words and the
@@ -698,7 +733,7 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
   const fmtOk = f => !!GF[f] && (f !== 'roulette' || CASINO) && (f !== 'bet' || CARDS);
   const isWh = f => f === 'wheel' || f === 'roulette', isQ = f => f === 'quiz' || f === 'show' || f === 'bet', isShow = f => f === 'show' || f === 'bet';
   const LOOKS = { daylight: 'Paper landscape', library: 'Magic library', night: 'Night sky', plain: 'Plain', studio: 'TV game show', comic: 'Retro comic', cards: 'Playing cards' };
-  const looksFor = fmt => (fmt === 'show' ? ['studio', 'comic'] : fmt === 'bet' ? ['cards', 'studio', 'comic'] : ['daylight', 'library', 'night', 'plain', 'studio', 'comic', 'cards']).filter(k => k !== 'cards' || CARDS);
+  const looksFor = fmt => (fmt === 'show' ? ['studio', 'comic'] : fmt === 'bet' ? ['cards'] : ['daylight', 'library', 'night', 'plain', 'studio', 'comic']).filter(k => k !== 'cards' || CARDS);
   const lookOf = (fmt, look) => fmt === 'wheel' ? 'plain' : fmt === 'roulette' ? 'casino' : looksFor(fmt).includes(look) ? look : looksFor(fmt)[0];
   const gmCfg = st => { const c = (T.gm || {})[st.id] || {}; let fmt = st.game ? (c.fmt || 'quiz') : 'ww'; if (fmt === 'roulette' && !CASINO) fmt = 'wheel'; if (fmt === 'bet' && !CARDS) fmt = 'show'; return { fmt, n: c.n || 1, look: lookOf(fmt, c.look), bonus: c.bonus !== false }; };   // the wheel is always on the Plain look
   const gmKey = st => st._k || (st._k = st.game.defs.map(d => st.pairs.find(p => p[1] === d)[0]));   // teacher only
@@ -802,7 +837,7 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
   const hhmm = t => new Date(t).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
   // soft tones made here (no sound files); they only ever follow the student's own click
   let actx = null, gmSel = null, gmDrag = null, landT = 0, autoT = 0, finFor = '';
-  const sndOn = () => localStorage.getItem('gcu:snd') !== '0';
+  const sndOn = () => !MIRROR && localStorage.getItem('gcu:snd') !== '0';
   /* the sounds of the games, all made here from tones and noise. bus(): one channel that can be faded out at once */
   let mbus = null, nbuf = null;
   function bus() {
@@ -828,6 +863,8 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
       whoosh: (t, d, v) => z(t, d, v, 'bandpass', 350, 2600, 1.1, d * .55) };
     try { fn(S); } catch (e) { }
   }
+  // a riffle shuffle made of short puffs of noise: two halves run into each other faster and faster, then the pack is pushed together
+  const riffle = (S, t) => { let a = t; for (let i = 0; i < 26; i++) { a += .034 - i * .0008; S.z(a, .022, .10 + (i % 3) * .035, 'bandpass', 2100 + (i * 733 % 1500), 0, .9, .002); } S.z(a + .05, .17, .2, 'bandpass', 1500, 600, .8, .03); S.n(170, a + .2, .06, .16, 'sine', { to: 90 }); };
   const THEME = {
     studio(S) {      // a short big-band opening: walk up, three stabs, a bright chord, applause
       const b = .2; [131, 147, 165, 175, 196, 175, 165, 147, 131, 147, 165, 196].forEach((f, i) => S.n(f, i * b, .2, .2, 'triangle')); for (let i = 0; i < 12; i++) S.z(i * b, .04, i % 2 ? .05 : .09, 'highpass', 7000);
@@ -838,9 +875,8 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
       [0, .15, .3, .6, .75, .9].forEach(t => S.drum(t, .4)); [.45, 1.05].forEach(t => S.snare(t, .22));
       [196, 233, 294, 349, 392, 466].forEach((f, i) => S.brass([f], 1.2 + i * .13, .15, .08)); S.brass([233, 294, 349, 466, 587], 2.05, 1.7, .05); S.drum(2.05, .5); S.crash(2.05, .16, 1.6); S.n(300, 2.7, .7, .05, 'square', { to: 1500, lp: 3000 }); S.whoosh(2.7, 1, .16); S.drum(3.6, .3);
     },
-    cards(S) {       // a walking bass, brushes and a soft chord
-      const b = .29; [98, 117, 131, 139, 147, 131, 117, 110, 98, 147, 196].forEach((f, i) => S.n(f, i * b, .3, .24, 'triangle', { a: .012 })); for (let i = 0; i < 11; i++) { S.z(i * b, .09, i % 2 ? .06 : .03, 'highpass', 4500); if (i % 2) S.z(i * b + b * .66, .05, .035, 'highpass', 5500); }
-      [[466, 587, 698], [440, 554, 659], [466, 587, 784]].forEach((c, i) => c.forEach((f, j) => S.bell(f, [.58, 1.45, 2.32][i] + j * .02, .8, .045))); [392, 466, 587, 698, 880].forEach((f, i) => S.bell(f, 3.2 + i * .06, 1.5, .045));
+    cards(S) {       // the cards are shuffled, a soft chord, and the view moves in
+      riffle(S, 0); [466, 587, 698, 880].forEach((f, i) => S.bell(f, .95 + i * .05, 1.1, .05)); S.n(117, .95, .9, .16, 'triangle', { a: .02 }); S.whoosh(1.25, .85, .16);
     }
   };
   function sfx(kind, look, good) {
@@ -850,22 +886,25 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
       else if (kind === 'ok') {
         if (look === 'studio') { up.forEach((f, i) => S.bell(f, i * .07, .5, .12)); S.brass([392, 494, 587, 784], .3, .5, .045); S.crash(.3, .1, .9); S.claps(.25, 1.5, .17); }
         else if (look === 'comic') { S.drum(0, .55); S.z(0, .22, .3, 'bandpass', 900, 300, .7); S.n(320, .05, .3, .1, 'square', { to: 1280, lp: 3600 }); S.brass([349, 440, 523, 698], .22, .55, .05); }
-        else if (look === 'cards') { for (let k = 0; k < 7; k++) { const f = 2300 + (k * 733 % 900); S.n(f, k * .06, .16, .07, 'triangle'); S.n(f * 1.48, k * .06, .1, .035); } up.forEach((f, i) => S.bell(f, .3 + i * .06, .5, .07)); }
+        else if (look === 'cards') { for (let k = 0; k < 7; k++) { const f = 2300 + (k * 733 % 900); S.n(f, k * .06, .16, .07, 'triangle'); S.n(f * 1.48, k * .06, .1, .035); } S.brass([294, 370, 440], .16, .16, .06); S.brass([294, 370, 440, 587], .36, .85, .05); up.forEach((f, i) => S.bell(f, .36 + i * .07, .7, .08)); }
         else { up.slice(0, 3).forEach((f, i) => S.bell(f, i * .09, .7, .14)); }
       }
       else if (kind === 'no') {
-        if (look === 'studio' || look === 'cards') { S.brass([233], 0, .24, .09); S.brass([220], .26, .24, .09); S.n(208, .52, .6, .11, 'sawtooth', { to: 165, lp: 1300, a: .03 }); }
+        if (look === 'cards') { [[294, 0, .26], [277, .28, .26], [262, .56, .3], [220, .88, .75]].forEach(([f, t, d]) => { S.n(f, t, d, .13, 'triangle', { a: .02, lp: 1400 }); S.n(f / 2, t, d, .08, 'triangle', { a: .02 }); }); }
+        else if (look === 'studio') { S.brass([233], 0, .24, .09); S.brass([220], .26, .24, .09); S.n(208, .52, .6, .11, 'sawtooth', { to: 165, lp: 1300, a: .03 }); }
         else if (look === 'comic') { S.n(420, 0, .55, .14, 'triangle', { to: 85 }); S.z(.42, .16, .3, 'lowpass', 700); S.drum(.45, .45); }
         else { S.n(262, 0, .24, .13, 'triangle'); S.n(208, .17, .4, .13, 'triangle'); }
       }
       else if (kind === 'between') {
+        if (look === 'cards') return riffle(S, .05);
         S.whoosh(0, .75, .2);
         if (look === 'studio') { S.snare(.7, .18); S.snare(.82, .12); S.brass([392, 494, 587], .95, .3, .045); }
         else if (look === 'comic') { S.drum(.6, .42); S.brass([233, 349], .62, .25, .06); S.snare(1, .16); }
-        else if (look === 'cards') { for (let k = 0; k < 16; k++) S.z(.1 + k * .042, .03, .12, 'bandpass', 2400 + k * 60, 0, .8); [0, 1, 2, 3].forEach(i => S.z(.85 + i * .11, .07, .2, 'bandpass', 1500, 700, 1)); }
+        
         else up.forEach((f, i) => S.bell(f, .35 + i * .12, .9, .085));
       }
-      else if (kind === 'flip') { [0, 1, 2, 3].forEach(i => S.z(i * .08, .07, .22, 'bandpass', 1900, 800, 1)); }
+      else if (kind === 'deal') { [0, 1, 2, 3].forEach(i => { S.z(i * .14, .2, .2, 'bandpass', 2600, 900, .9, .1); S.z(.2 + i * .14, .04, .2, 'lowpass', 1300); S.n(140, .2 + i * .14, .05, .12, 'sine', { to: 80 }); }); }      // each card slides across the felt and lands
+      else if (kind === 'flip') { [0, 1, 2, 3].forEach(i => S.z(i * .13, .07, .22, 'bandpass', 1900, 800, 1)); }
       else if (kind === 'slide') S.z(0, .24, .16, 'bandpass', 700, 1700, 1, .08);
       else if (kind === 'token') { [0, .06, .13].forEach((t, i) => { S.n(2500 + i * 370, t, .1, .09, 'triangle'); S.z(t, .03, .1, 'highpass', 4000); }); }
       else if (kind === 'stack') { for (let i = 0; i < 6; i++) { S.n(2200 + (i * 613 % 700), i * .045, .07, .08, 'triangle'); S.z(i * .045, .025, .12, 'highpass', 3600); } }      // a pile set down on the table
@@ -968,9 +1007,9 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
   // ph: what the player's page is showing instead of a question: 'open' (the picture and its title), 'lock' (the answer is in, hold your breath),
   // 'between' (on to the next question), 'end' (the finale). It lives on this page only and never decides anything.
   let ph = null, phT = 0, bon = null;
-  function phStop() { clearTimeout(phT); ph = null; if (bon) bon.T.forEach(clearTimeout); bon = null; }
+  function phStop() { clearTimeout(phT); if (ph) push(0); ph = null; if (bon) bon.T.forEach(clearTimeout); bon = null; }
   function phEnd() { phStop(); gmRefresh(); }
-  function phSet(k, id, ms) { clearTimeout(phT); ph = { k, id, at: Date.now(), ms }; phT = setTimeout(phEnd, ms); }
+  function phSet(k, id, ms) { clearTimeout(phT); ph = { k, id, at: Date.now(), ms }; phT = setTimeout(phEnd, ms); push(0); }
   const SUITS = ['M0 -10C6 -4 11 0 11 5C11 9 6 11 2 7C2 10 3 12 5 13H-5C-3 12 -2 10 -2 7C-6 11 -11 9 -11 5C-11 0 -6 -4 0 -10Z', 'M0 12C-8 4 -12 1 -12 -4C-12 -11 -3 -12 0 -5C3 -12 12 -11 12 -4C12 1 8 4 0 12Z', 'M0 -13L9 0L0 13L-9 0Z', 'M-1.5 5C-3 8 -8 9 -10.5 5C-12.500 1 -9 -3 -5.500 -2C-8 -6 -5 -12 0 -12C5 -12 8 -6 5.500 -2C9 -3 12.500 1 10.500 5C8 9 3 8 1.500 5C1.500 9 3 12 5 13H-5C-3 12 -1.500 9 -1.500 5Z'];
   const suitSvg = i => '<svg class="su su' + i + '" viewBox="-14 -14 28 28" aria-hidden="true"><path d="' + SUITS[i] + '"/></svg>';
   const burstSvg = fill => { let p = ''; const n = 16; for (let i = 0; i < n * 2; i++) { const a = i * Math.PI / n, R = i % 2 ? 74 + (i * 7 % 5) : 97 + (i * 13 % 9); p += (R * 1.35 * Math.sin(a)).toFixed(1) + ',' + (-R * .72 * Math.cos(a)).toFixed(1) + ' '; } return '<svg class="gburst" viewBox="-150 -84 300 168" preserveAspectRatio="none" aria-hidden="true"><polygon points="' + p + '" fill="#141414" transform="translate(5 5)"/><polygon points="' + p + '" fill="' + fill + '" stroke="#141414" stroke-width="5" stroke-linejoin="round"/></svg>'; };
@@ -983,32 +1022,33 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
     const w = Math.max(1, cols.length) * 50; return '<svg class="gpile ' + (cls || '') + '" viewBox="0 0 ' + w + ' 74" style="--w:' + w + '" aria-hidden="true">' + cols.map((c, x) => c.map((v, y) => {
       const X = x * 50 + 25, Y = 58 - y * 8; return '<g><path d="M' + (X - 22) + ' ' + Y + 'v7a22 8 0 0 0 44 0v-7z" fill="' + CHIP[v] + '" stroke="rgba(0,0,0,.45)"/><path d="M' + (X - 13) + ' ' + (Y + 7) + 'v6.500l7 1v-7zM' + (X + 6) + ' ' + (Y + 7.5) + 'v7l7-1v-6.500z" fill="#FFF8E8"/><ellipse cx="' + X + '" cy="' + Y + '" rx="22" ry="8" fill="' + CHIP[v] + '" stroke="rgba(0,0,0,.3)"/><ellipse cx="' + X + '" cy="' + Y + '" rx="18.500" ry="6.300" fill="none" stroke="#FFF8E8" stroke-width="3.500" stroke-dasharray="7 8"/><ellipse cx="' + X + '" cy="' + Y + '" rx="13" ry="4.300" fill="#FFF8E8"/></g>'; }).join('')).join('') + '</svg>';
   };
-  const bigCard = (w, i, look, ok) => '<div class="gbigc c' + Math.max(0, i) + (ok === true ? ' yes' : ok === false ? ' nay' : '') + '"><i>' + (look === 'cards' ? 'AKQJ'[Math.max(0, i)] + suitSvg(Math.max(0, i)) : 'ABCD'[Math.max(0, i)]) + '</i><span>' + esc(w) + '</span>' + (ok === undefined ? '' : '<b class="gmk">' + (ok ? '\u2713' : '\u2717') + '</b>') + '</div>';
+  const bigCard = (w, i, look, ok) => '<div class="gbigc c' + Math.max(0, i) + (ok === true ? ' yes' : ok === false ? ' nay' : '') + '"><i>' + (look === 'cards' ? 'AKQJ'[Math.max(0, i)] + suitSvg(Math.max(0, i)) : 'ABCD'[Math.max(0, i)]) + '</i><span>' + esc(w) + '</span>' + (look === 'cards' ? '<em>' + 'AKQJ'[Math.max(0, i)] + suitSvg(Math.max(0, i)) + '</em><u>' + suitSvg(Math.max(0, i)) + '</u>' : '') + (ok === undefined ? '' : '<b class="gmk">' + (ok ? '\u2713' : '\u2717') + '</b>') + '</div>';
   // the bonus round of the game show: three cards are shown, turned over and shuffled; the player follows one and picks. It runs on the player's
   // own device from start to finish, so a slow connection cannot spoil it. Nothing can be lost, so it is fine for children too.
   const BONUS = { p50: ['+50', 'points', 50], p100: ['+100', 'points', 100], p150: ['+150', 'points', 150], half: ['50:50', 'one more time'], dbl: ['\u00d7 2', 'one more double'], x3: ['\u00d7 3', 'the next question counts three times'] };
   function bonusStart(st, s, look) {
     const pool = Object.keys(BONUS).filter(k => k !== 'half' || (s.help || {}).cut !== undefined).filter(k => k !== 'dbl' || (s.help || {}).dbl !== undefined).sort(() => Math.random() - .5).slice(0, 3);
-    clearTimeout(phT); ph = { k: 'bonus', id: gmId(s), at: Date.now(), ms: 9000 }; bon = { cards: pool, pos: [0, 1, 2], open: false, look, T: [] };
+    clearTimeout(phT); ph = { k: 'bonus', id: gmId(s), at: Date.now(), ms: 9000 }; bon = { cards: pool, pos: [0, 1, 2], open: false, look, T: [] }; push(0);
     const at = (ms, f) => bon.T.push(setTimeout(f, ms)), mv = moveOn(), el = () => $$('.gbon .gcd', app);
     sfx('token', look);
-    at(2100, () => { el().forEach(e => e.classList.add('down')); sfx('flip', look); });
+    at(2100, () => { el().forEach(e => e.classList.add('down')); bon.down = true; push(0); sfx('flip', look); });
     const n = mv ? 7 : 1, step = 430; for (let i = 0; i < n; i++) at(2650 + i * step, () => {
       let a = Math.floor(Math.random() * 3), b = (a + 1 + Math.floor(Math.random() * 2)) % 3; [bon.pos[a], bon.pos[b]] = [bon.pos[b], bon.pos[a]];
-      el().forEach((e, k) => { e.style.setProperty('--p', bon.pos[k]); e.style.zIndex = k === a ? 3 : 1; e.classList.toggle('hop', k === a); }); sfx('slide', look);
+      el().forEach((e, k) => { e.style.setProperty('--p', bon.pos[k]); e.style.zIndex = k === a ? 3 : 1; e.classList.toggle('hop', k === a); }); push(0); sfx('slide', look);
     });
-    at(2700 + n * step, () => { bon.open = true; el().forEach(e => { e.disabled = false; }); const m = $('.gbon .gcap', app); if (m) m.textContent = 'Now pick a card.'; });
+    at(2700 + n * step, () => { bon.open = true; el().forEach(e => { e.disabled = false; }); const m = $('.gbon .gcap', app); if (m) m.textContent = 'Now pick a card.'; push(0); });
   }
   const bonusHtml = () => '<div class="gph gbon"><div class="gnx"><small>Bonus round</small><b>Follow your favourite card!</b></div><div class="gcds">' + bon.cards.map((k, i) => '<button type="button" class="gcd" data-g="bon" data-i="' + i + '" style="--p:' + i + '" disabled aria-label="Bonus card"><span class="gcf"><b>' + BONUS[k][0] + '</b><small>' + BONUS[k][1] + '</small></span><span class="gcb"></span></button>').join('') + '</div><p class="gcap" role="status">Watch closely \u2026</p></div>';
   function bonusPick(st, vd, b) {
     if (!bon || !bon.open) return; bon.open = false; const s = gmRound(st), k = bon.cards[+b.dataset.i]; if (!s) return;
     s.extra = (s.extra || []).concat(k); s.help = s.help || {}; if (k === 'half') delete s.help.cut; if (k === 'dbl') delete s.help.dbl; if (k === 'x3') s.help.x3 = s.order[s.ack]; gmKeep();
-    b.classList.remove('down'); b.classList.add('won'); $$('.gbon .gcd', app).forEach(e => { e.disabled = true; }); const m = $('.gbon .gcap', app); if (m) m.textContent = 'You get: ' + BONUS[k][0] + (BONUS[k][2] ? ' ' : ', ') + BONUS[k][1] + '!'; const nb = $('.gnob', app); if (nb) nb.style.visibility = 'hidden'; sfx('ok', bon.look);
-    bon.T.push(setTimeout(() => $$('.gbon .gcd', app).forEach(e => e.classList.remove('down')), 700), setTimeout(() => bonusEnd(st), 2300));
+    bon.won = +b.dataset.i; b.classList.remove('down'); b.classList.add('won'); $$('.gbon .gcd', app).forEach(e => { e.disabled = true; }); const m = $('.gbon .gcap', app); if (m) m.textContent = 'You get: ' + BONUS[k][0] + (BONUS[k][2] ? ' ' : ', ') + BONUS[k][1] + '!'; const nb = $('.gnob', app); if (nb) nb.style.visibility = 'hidden'; sfx('ok', bon.look);
+    bon.T.push(setTimeout(() => { $$('.gbon .gcd', app).forEach(e => e.classList.remove('down')); if (bon) bon.down = false; push(0); }, 700), setTimeout(() => bonusEnd(st), 2300));
   }
   function bonusEnd(st) { const s = gmRound(st); if (!bon || !s) return phEnd(); bon.T.forEach(clearTimeout); const look = bon.look; bon = null; phSet('between', gmId(s), 1900); sfx('between', look); gmRefresh(); }
   function phHtml(st, s, D, look, p) {
     const N = D.N, name = D.fmt === 'show' ? 'The Word Show' : GF[D.fmt][0], skip = '<button type="button" class="gskip" data-g="skip" aria-label="Skip"><span>Tap to skip</span></button>', q = s.ack + 1;
+    if (p.k === 'open' && look === 'cards') return '<div class="gph groom"><div class="gtable"><div class="gemb"><div class="gfan" aria-hidden="true">' + [0, 1, 2, 3].map(i => '<span class="c' + i + '">' + 'AKQJ'[i] + suitSvg(i) + '</span>').join('') + '</div><b>Win or lose</b></div></div></div>' + skip;      // the whole table from further away; then the view moves in until the felt fills the screen
     if (p.k === 'open') return '<div class="gph"><div class="gsign">' + (look === 'comic' ? burstSvg('#FFE14D') : '') + '<small>' + (look === 'comic' ? 'The amazing' : look === 'studio' ? 'Live from the studio' : look === 'cards' ? 'Take a seat' : esc(UNIT.title)) + '</small><b>' + (look === 'comic' && D.fmt === 'show' ? 'Word Show!' : name) + '</b></div>' + (['comic', 'studio', 'cards'].includes(look) ? '<p class="gcap">' + (look === 'comic' ? 'In this issue: ' : '') + esc(UNIT.title) + '</p>' : '') + '</div>' + skip;
     if (p.k === 'lock') { const l = s.log[s.log.length - 1]; return '<div class="gph"><div class="grev wait">' + bigCard(l[1], st.game.quiz[l[0]].indexOf(l[1]), look) + '<p class="gcap">' + (look === 'comic' ? 'Will it hold?' : D.fmt === 'bet' ? 'Your bet: ' + l[2] : 'Is it the right answer?') + '</p></div></div>'; }
     if (p.k === 'bonus') return bonusHtml() + '<button type="button" class="gsnd gnob" data-g="skip">No bonus, thanks</button>';
@@ -1023,20 +1063,32 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
   function gmHtml(st, s, vd, D, ended, x) {
     const fmt = D.fmt, N = D.N, defs = st.game.defs, k = (vd && vd.k) || {};
     const look = x.look, clue = d => { const g = st.game.gaps && st.game.gaps[d]; return g ? esc(g).replace('___', '<span class="ggap"></span>') : esc(defs[d]); };
-    const mv = CALM.matches ? '<button type="button" class="gsnd" data-g="move" title="This device asks pages to keep still. Switch it on to see the games move.">Movement: ' + (moveOn() ? 'on' : 'off') + '</button>' : '';
-    if (s.go === false && !ended) return '<div class="gopen"><p class="go1">' + (fmt === 'show' ? 'The Word Show' : GF[fmt][0]) + '</p><p class="go2">' + GF[fmt][1] + '</p><div class="gobtn"><button type="button" class="btn pri big gstart" data-g="start">Start playing</button><button type="button" class="gsnd" data-g="snd" title="Sound on or off">Sound: ' + (sndOn() ? 'on' : 'off') + '</button>' + mv + '</div></div>';
+    const mv = (MIRROR ? MV.cal : CALM.matches) ? '<button type="button" class="gsnd" data-g="move" title="This device asks pages to keep still. Switch it on to see the games move.">Movement: ' + (moveOn() ? 'on' : 'off') + '</button>' : '';
+    if (s.go === false && !ended) return '<div class="gopen">' + (look === 'cards' ? '<div class="gfan" aria-hidden="true">' + [0, 1, 2, 3].map(i => '<span class="c' + i + '">' + 'AKQJ'[i] + suitSvg(i) + '</span>').join('') + '</div>' : '') + '<p class="go1">' + (fmt === 'show' ? 'The Word Show' : GF[fmt][0]) + '</p><p class="go2">' + GF[fmt][1] + '</p><div class="gobtn"><button type="button" class="btn pri big gstart" data-g="start">Start playing</button><button type="button" class="gsnd" data-g="snd" title="Sound on or off">Sound: ' + (sndOn() || (MIRROR && MV.snd) ? 'on' : 'off') + '</button>' + mv + '</div></div>';
     const curD = isQ(fmt) ? (s.ack < N ? s.order[s.ack] : null) : isWh(fmt) ? s.cur : D.cur;
     const dots = (fmt === 'match' ? defs.map((_, i) => D.res[i] === 1 ? 'ok' : D.res[i] === 0 ? 'no' : s.place[i] ? 'cur' : '') : s.order.map(d => D.res[d] === 1 ? 'ok' : D.res[d] === 0 ? 'no' : d === curD ? 'cur' : '')).map(c => '<i class="' + c + '"></i>').join('');
-    const head = mid => '<div class="gmh"><b class="gmt">' + GF[fmt][0] + '</b><span class="gmp">' + mid + '</span><span class="gdots" aria-hidden="true">' + dots + '</span><span class="gms' + (x.fresh >= 0 && D.pts !== undefined ? ' hit' : '') + '">' + (D.pts === undefined ? 'Score ' + D.got + ' / ' + N : (fmt === 'bet' ? 'Chips: ' + D.pts : D.pts + ' points')) + '</span><button type="button" class="gsnd" data-g="snd" title="Sound on or off">Sound: ' + (sndOn() ? 'on' : 'off') + '</button>' + mv + '</div>';
+    const head = mid => '<div class="gmh"><b class="gmt">' + GF[fmt][0] + '</b><span class="gmp">' + mid + '</span><span class="gdots" aria-hidden="true">' + dots + '</span><span class="gms' + (x.fresh >= 0 && D.pts !== undefined ? ' hit' : '') + '">' + (D.pts === undefined ? 'Score ' + D.got + ' / ' + N : (fmt === 'bet' ? 'Chips: ' + D.pts : D.pts + ' points')) + '</span><button type="button" class="gsnd" data-g="snd" title="Sound on or off">Sound: ' + (sndOn() || (MIRROR && MV.snd) ? 'on' : 'off') + '</button>' + mv + '</div>';
     if (x.phase) return phHtml(st, s, D, look, x.phase);
     const summary = () => '<div class="gdone"><p class="gbig">' + (D.pts === undefined ? D.got + ' / ' + N : D.pts + '<small>' + (fmt === 'bet' ? ' in chips' : ' points') + '</small>') + '</p><p class="gmsg">' + (D.pts === undefined ? '' : D.got + ' of ' + N + ' right. ') + (ended && !D.done ? 'Your teacher has ended the game. Here are the answers.' : D.got === N ? (D.pts === undefined ? 'All ' + N + ' right.' : 'A perfect round!') : fmt === 'find' && D.lives <= 0 ? 'No lives left. Here are the answers.' : 'Finished. Here are the answers.') + '</p><table class="gsum">' +
       defs.map((d, i) => '<tr class="' + (D.res[i] === 1 ? 'ok' : D.res[i] === 0 || D.done ? 'no' : '') + '"><td>' + (D.res[i] === 1 ? '\u2713' : D.res[i] === 0 || D.done ? '\u2717' : '\u00b7') + '</td><td><b>' + esc(k[i] || '\u2014') + '</b></td><td>' + esc(d) + '</td></tr>').join('') + '</table>' +
       (ended ? '' : '<button type="button" class="btn pri big" data-g="again">Play again</button>') + '</div>';
     const wait = x.late ? 'Waiting for your teacher\u2019s page \u2026' : 'Checking \u2026';
-    const optHtml = (w, i, d, cls, off) => '<button type="button" class="gopt' + cls + '" data-g="opt" data-d="' + d + '" data-w="' + esc(w) + '"' + (off ? ' disabled' : '') + '><i>' + (look === 'cards' ? 'AKQJ'[i] + suitSvg(i) : 'ABCD'[i]) + '</i> <span>' + esc(w) + '</span>' + (look === 'cards' ? '<em>' + suitSvg(i) + '</em>' : '') + '</button>';
+    const optHtml = (w, i, d, cls, off, mark) => '<button type="button" class="gopt' + cls + '" data-g="opt" data-d="' + d + '" data-w="' + esc(w) + '"' + (off ? ' disabled' : '') + '><i>' + (look === 'cards' ? 'AKQJ'[i] + suitSvg(i) : 'ABCD'[i]) + '</i> <span>' + esc(w) + '</span>' + (look === 'cards' ? '<em>' + 'AKQJ'[i] + suitSvg(i) + '</em><u>' + suitSvg(i) + '</u>' : '') + (mark || '') + '</button>';
     const learn = (d, pick) => (vd.m && vd.m[d] ? '<span class="glearn"><b>' + esc(pick) + '</b> means: ' + esc(vd.m[d]) + '</span>' : '') + (vd.y && vd.y[d] ? '<span class="glearn">' + esc(vd.y[d]) + '</span>' : '');
+    // one hand of cards after the bet: the same four cards from the moment they turn over until the chips are paid out or taken away
+    const handPanel = d => {
+      const t = D.tries[d], pick = t && t[0][0], ver = t ? t[0][1] : null, done = ver === 0 || ver === 1, L = D.last || {}, now = x.fresh >= 0 ? ' now' : '', n = done ? L.stake : s.bet ? s.bet[1] : 0;
+      const mk = ok => '<b class="gmk ' + (ok ? 'yes' : 'nay') + '">' + (ok ? '\u2713' : '\u2717') + '</b>';
+      return '<div class="gq ghand' + (done ? (ver ? ' won' : ' lost') + now : t ? ' wait' : '') + '"><p class="gdef">' + clue(d) + '</p><div class="gopts' + (!t && x.dealt ? ' flip' : '') + '">' + st.game.quiz[d].map((w, i) => {
+        const mine = w === pick, right = done && (ver ? mine : k[d] === w);
+        return optHtml(w, i, d, mine ? (done ? (ver ? ' ok' : ' no') : ' sel') : right ? ' right' : done ? ' dim' : '', t || ended, done && (mine || right) ? mk(right) : '');
+      }).join('') + '</div><div class="gside"><div class="gpay' + (!t && x.dealt ? ' put' : '') + '">' + (n ? pile(chipsFor(n), 'stk') + (ver === 1 ? '<span class="gwn">' + pile(chipsFor(n), 'win') + '<i class="gbst"></i></span>' : '') : '') + (done ? '' : '<p class="gline"><span>Your bet: <b>' + n + '</b></span></p>') + '</div>' +
+        (done ? '<p class="gline"><b>' + (ver ? 'You win +' : 'You lose \u2212') + n + '</b><span>Your chips: <b>' + D.pts + '</b></span></p>' + (L.lent ? '<p class="glearn">No chips left! The house lends you 20.</p>' : '') + (ver ? '' : learn(d, pick)) + '<button type="button" class="btn pri big" data-g="next">' + (s.ack === N - 1 ? 'See my score' : 'Next hand') + '</button>'
+          : t && x.late ? '<p class="gwait">' + wait + '</p>' : '') + '</div></div>';
+    };
     const showPanel = d => {       // the game show and the card game: one big moment at a time
       const t = D.tries[d], last = s.log[s.log.length - 1], L = D.last || {}, i = t ? st.game.quiz[d].indexOf(t[0][0]) : -1, lastQ = s.ack === N - 1;
+      if (fmt === 'bet' && (t || (s.bet && s.bet[0] === d))) return handPanel(d);
       if (t && t[0][1] === -1) return '<div class="grev wait">' + bigCard(t[0][0], i, look) + '<p class="gwait">' + wait + '</p></div>';
       if (t) {
         const ok = t[0][1] === 1, word = look === 'comic' ? (ok ? ['ZING!', 'BOOM!', 'WOW!', 'YES!'] : ['OOPS!', 'CLUNK!', 'UH-OH!'])[s.ack % (ok ? 4 : 3)] : fmt === 'bet' ? (ok ? 'You win!' : 'You lose') : ok ? ['Correct!', 'That\u2019s right!', 'Yes!'][s.ack % 3] : 'Not this time';
@@ -1049,7 +1101,7 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
       const def = '<p class="gdef' + (x.newDef ? ' in' : '') + '">' + clue(d) + '</p>';
       if (fmt === 'bet' && !(s.bet && s.bet[0] === d)) {
         const put = s.pile && s.pile[0] === d ? s.pile[1] : [], sum = put.reduce((a, b) => a + b, 0), left = D.pts - sum, v = CHV.filter(b => b <= Math.max(D.pts, 50)).slice(-5);
-        return '<div class="gq gdeal">' + def + '<div class="gopts gbacks">' + [0, 1, 2, 3].map(i => '<span class="gback" style="--i:' + i + '"></span>').join('') + '</div><div class="gstake"><div class="gspots"><p class="gspot"><small>Your chips</small>' + pile(chipsFor(left), 'mine') + '<b>' + left + '</b></p><p class="gspot bet' + (sum ? ' on' : '') + '"><small>Your bet</small>' + pile(put.slice().sort((a, b) => b - a), 'put') + '<b>' + sum + '</b></p></div><p class="gask">How sure are you? Tap the chips you want to bet.</p><div class="gchips">' +
+        return '<div class="gq gdeal' + (x.newDef && !sum ? ' deal' : '') + '">' + def + '<div class="gopts gbacks">' + [0, 1, 2, 3].map(i => '<span class="gback" style="--i:' + i + '"></span>').join('') + '</div><div class="gstake"><div class="gspots"><p class="gspot"><small>Your chips</small>' + pile(chipsFor(left), 'mine') + '<b>' + left + '</b></p><p class="gspot bet' + (sum ? ' on' : '') + '"><small>Your bet</small>' + pile(put.slice().sort((a, b) => b - a), 'put') + '<b>' + sum + '</b></p></div><p class="gask">How sure are you? Tap the chips you want to bet.</p><div class="gchips">' +
           v.map(b => '<button type="button" class="gtok" data-g="chip" data-d="' + d + '" data-v="' + b + '" aria-label="Bet ' + b + ' more"' + (b > left ? ' disabled' : '') + '>' + chipSvg(b) + '</button>').join('') + '</div><div class="gbets"><button type="button" class="gsnd" data-g="unchip" data-d="' + d + '"' + (sum ? '' : ' disabled') + '>Take back</button><button type="button" class="gsnd" data-g="allin" data-d="' + d + '"' + (left ? '' : ' disabled') + '>All in</button><button type="button" class="btn pri" data-g="bet" data-d="' + d + '"' + (sum ? '' : ' disabled') + '>Place the bet</button></div></div></div>';
       }
       const cut = (vd.cut && vd.cut[d]) || [], H = s.help || {}, el = s.t0 && s.t0[0] === d ? Math.min(SPEED, Date.now() - s.t0[1]) : 0;
@@ -1227,12 +1279,12 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
     else { s = gmLive(st); vd = gmVerdict(st, s); ended = !!T.ended[st.id]; if (vd.fmt === 'ww') return clear(); if (!s) s = gmNew(vd.fmt + ':' + vd.n, st.game.defs.length, true); }
     const D = gmDerive(st, s, vd), late = live && D.pending && Date.now() - (s.at || 0) > 4000;
     const id = gmId(s), look = lookOf(D.fmt, vd.look), N = D.N;
-    if (live && ph && (ph.id !== id || ended)) phStop();
+    if (live && !MIRROR && ph && (ph.id !== id || ended)) phStop();
     const seen = box._id === id && box._seenLive === id, fin = D.done && (isQ(D.fmt) ? s.ack >= N : isWh(D.fmt) ? s.cur === null : true);
-    if (live && fin && !ended && seen && finFor !== id && !ph) { finFor = id; phSet('end', id, 3600); sfx('end', look, D.got >= N * .75); toGame(); }
+    if (live && !MIRROR && fin && !ended && seen && finFor !== id && !ph) { finFor = id; phSet('end', id, 3600); sfx('end', look, D.got >= N * .75); toGame(); }
     const phase = live ? ph : null;
     if (live && D.fmt === 'show' && s.go && !phase && s.ack < N && !D.tries[s.order[s.ack]] && !(s.t0 && s.t0[0] === s.order[s.ack])) { s.t0 = [s.order[s.ack], Date.now()]; gmKeep(); }
-    const sig = phase ? 'ph' + phase.k + phase.at : JSON.stringify([s, vd, ended, late, mode, live ? gmSel : 0, sndOn(), moveOn()]);
+    const sig = phase ? 'ph' + phase.k + phase.at : JSON.stringify([s, vd, ended, late, mode, live ? gmSel : 0, sndOn(), moveOn(), MIRROR && MV.snd]);
     if (box._sig === sig) return;
     if (!phase || phase.k !== 'lock') worldSet(id, D, s, !!phase || !isQ(D.fmt) || !live);
     const fresh = !phase && box._id === id && D.v.length > (box._v || 0) ? D.v.length - 1 : -1, newDef = box._id !== id || box._cur !== D.cur || !!box._ph;
@@ -1252,8 +1304,8 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
     }
     box._sig = sig; box._id = id; box._v = D.v.length; box._cur = D.cur; box._rot = s.rot; box._done = D.done;
     if (live) {
-      if (fresh >= 0) { sfx(D.v[fresh] ? 'ok' : 'no', look); if (D.fmt === 'bet') sfx(D.v[fresh] ? 'pay' : 'rake', look); } else if (dealt) sfx('flip', look);
-      clearTimeout(autoT); if (fresh >= 0 && D.fmt === 'show' && D.v[fresh] && !(vd.y && vd.y[s.log[fresh][0]])) autoT = setTimeout(() => { const s2 = gmRound(st); if (s2 && gmId(s2) === id && s2.ack === s.ack && !ph) { gmNext(st, s2, vd); gmKeep(); gmRefresh(); } }, 3200);
+      if (fresh >= 0) { sfx(D.v[fresh] ? 'ok' : 'no', look); if (D.fmt === 'bet') sfx(D.v[fresh] ? 'pay' : 'rake', look); } else if (dealt) sfx('flip', look); else if (D.fmt === 'bet' && newDef && !D.done && !(s.bet && s.bet[0] === D.cur) && $('.gdeal.deal', box)) sfx('deal', look);
+      clearTimeout(autoT); if (!MIRROR && fresh >= 0 && D.fmt === 'show' && D.v[fresh] && !(vd.y && vd.y[s.log[fresh][0]])) autoT = setTimeout(() => { const s2 = gmRound(st); if (s2 && gmId(s2) === id && s2.ack === s.ack && !ph) { gmNext(st, s2, vd); gmKeep(); gmRefresh(); } }, 3200);
       if (fin && box._fin !== id && !ended && D.got >= D.N * .75 && (fresh >= 0 || sentNow || box._seenLive === id)) {   // a little shower of paper for a good round
         const cf = document.createElement('div'); cf.className = 'gconf'; const C = ['#0E8388', '#FB6A5A', '#E8A33D', '#6C63D9', '#2FB56A', '#FF7A90'];
         for (let i = 0; i < 46; i++) { const p = document.createElement('i'); p.style.left = Math.random() * 100 + '%'; p.style.background = C[i % C.length]; p.style.animationDuration = (1.6 + Math.random() * 1.6) + 's'; p.style.animationDelay = Math.random() * .5 + 's'; p.style.transform = 'rotate(' + Math.random() * 360 + 'deg)'; cf.appendChild(p); }
@@ -1273,14 +1325,14 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
     if (s.log.length <= s.ack || D.pending) return false;
     s.ack++; const look = lookOf(D.fmt, vd.look);
     if (D.fmt === 'show' && vd.bonus && s.ack % 4 === 0 && s.ack < D.N) { bonusStart(st, s, look); return true; }
-    if (s.ack < D.N) { phSet('between', gmId(s), D.fmt === 'show' ? 1900 : 1600); sfx('between', look); }
+    if (s.ack < D.N) { phSet('between', gmId(s), D.fmt === 'show' ? 1900 : 1150); sfx('between', look); }
     return true;
   }
   function toGame() {      // the top of the game just under the bar
     const b = $('[data-gm]', app); if (b) { const top = b.getBoundingClientRect().top; if (top < 60 || top > innerHeight * .25) window.scrollBy({ top: top - ($('.top') ? $('.top').offsetHeight : 60) - 8, behavior: moveOn() ? 'smooth' : 'auto' }); }
   }
   function opening(s, look) {      // the picture alone, its title and its music
-    phSet('open', gmId(s), 4700); score(look);
+    phSet('open', gmId(s), look === 'cards' ? 2300 : 4700); score(look);
     toGame();
   }
   function gmClick(st, b) {      // student: every move is saved, sent and drawn at once
@@ -1298,7 +1350,7 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
     else if (a === 'opt') { const d = +b.dataset.d; if (D.tries[d] || D.pending) return;
       if (D.fmt === 'bet' && !(s.bet && s.bet[0] === d)) return;
       s.log.push(D.fmt === 'show' ? [d, b.dataset.w, s.t0 && s.t0[0] === d ? Date.now() - s.t0[1] : 0, ((s.help || {}).x3 === d ? 3 : (s.help || {}).dbl === d ? 2 : 1)] : D.fmt === 'bet' ? [d, b.dataset.w, s.bet[1]] : [d, b.dataset.w]); s.at = Date.now();
-      if (isShow(D.fmt)) { phSet('lock', gmId(s), 1250); sfx('lock', look); }
+      if (D.fmt === 'show') { phSet('lock', gmId(s), 1250); sfx('lock', look); }
     }
     else if (a === 'bet') { const d = +b.dataset.d; if (D.fmt !== 'bet' || D.cur !== d || (s.bet && s.bet[0] === d)) return; const n = s.pile && s.pile[0] === d ? s.pile[1].reduce((x, y) => x + y, 0) : 0; if (!n) return; s.bet = [d, Math.min(D.pts, n)]; sfx('stack', look); }
     else if (a === 'chip' || a === 'unchip' || a === 'allin') { const d = +b.dataset.d; if (D.fmt !== 'bet' || D.cur !== d || (s.bet && s.bet[0] === d)) return; if (!s.pile || s.pile[0] !== d) s.pile = [d, []]; const l = s.pile[1], n = l.reduce((x, y) => x + y, 0);
@@ -1432,8 +1484,8 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
   /* ---------- text size, full screen, keep the screen on ---------- */
   (function chrome() {
     const top = $('.top'), net = $('#net'); if (!top) return;
-    let z = +localStorage.getItem('gcu:zoom:' + ROLE) || (ROLE === 'teacher' ? 1.3 : 1);
-    const apply = () => { document.documentElement.style.setProperty('--z', z); localStorage.setItem('gcu:zoom:' + ROLE, z); const zp = $('.zp'); if (zp) zp.textContent = Math.round(z * 100) + '%'; };
+    let z = (!MIRROR && +localStorage.getItem('gcu:zoom:' + ROLE)) || (ROLE === 'teacher' ? 1.3 : 1);
+    const apply = () => { document.documentElement.style.setProperty('--z', z); if (!MIRROR) localStorage.setItem('gcu:zoom:' + ROLE, z); const zp = $('.zp'); if (zp) zp.textContent = Math.round(z * 100) + '%'; };
     apply();
     const box = document.createElement('span'); box.className = 'ctl';
     box.innerHTML = '<button type="button" data-z="-1" title="Smaller text">A\u2212</button><b class="zp" title="Text size"></b><button type="button" data-z="1" title="Bigger text">A+</button><button type="button" id="fs" class="ico" title="Full screen" aria-label="Full screen"></button>';
@@ -1491,7 +1543,7 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
       '<main class="tmain">' +
       '<div class="lag" id="lag" role="status" hidden></div><div class="sturow"><p class="stuline" id="stu"></p><span class="stools">' + stTools + '</span></div>' + (isGame(st) && !finishing ? '<div class="wwctl">' + wwTeacherHtml(st) + '</div>' : '') +
       (finishing ? finishHtml() : viewAs
-        ? '<div class="asStudent"><p class="asl" data-asl>This is exactly what the student sees now' + (sSt ? '' : ' (no stage opened yet)') + '</p>' + (sSt ? stageHtml(sSt, 'preview') : waitHtml(joinSeen = !!R.joined)) + '</div>'
+        ? '<div class="asStudent"><p class="asl" data-asl>This is exactly what the student sees now' + (sSt ? '' : ' (no stage opened yet)') + '</p><div id="mirslot" style="height:' + mir.h + 'px"></div>' + '</div>'
         : stageHtml(st, 'teacher')) +
       '</main></div>';
     let tt = $('#topTools'); if (!tt) { tt = document.createElement('span'); tt.id = 'topTools'; tt.className = 'toptools'; $('.top').insertBefore(tt, $('.ctl')); }
@@ -1503,7 +1555,7 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
     $('#stNext').onclick = () => { if (idx < UNIT.stages.length - 1) goTo(UNIT.stages[idx + 1].id); };
     showVideo(st.type === 'video' && !viewAs && !finishing);
     // wiring
-    $('#ptBtn').onclick = () => { pointOn = !pointOn; document.body.classList.toggle('pointing', pointOn); if (!pointOn && T.point) { T.point = null; commit(); } else paint(); };
+    $('#ptBtn').onclick = () => { pointOn = !pointOn; if (pointOn && viewAs) { viewAs = false; setTimeout(paint, 0); } document.body.classList.toggle('pointing', pointOn); if (!pointOn && T.point) { T.point = null; commit(); } else paint(); };
     const goTo = id => { finishing = false; if (trial) { trial = null; phStop(); clearTimeout(landT); scoreStop(); rsfxStop(); rlvStop(); } T.closed = 0; viewId = id; if (T.follow !== false && T.stage && T.stage !== id) { T.stage = id; commit(); } else paint(); };
     $$('[data-go]').forEach(b => b.onclick = () => goTo(b.dataset.go));
     const fo = $('#follow'); if (fo) fo.onchange = () => { T.follow = fo.checked; if (fo.checked && T.stage && T.stage !== st.id) T.stage = st.id; commit(); };
@@ -1517,7 +1569,7 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
     const vow = $('#vOwn'); if (vow) vow.onchange = () => { T.video.own = vow.checked; if (!vow.checked) T.video.free = false; commit(); };
     const vr = $('#vRestart'); if (vr) vr.onclick = () => { const s0 = segsOf(st.part)[0][0]; try { player.seekTo(s0, true); player.pauseVideo(); } catch (e) { } T.video.t = s0; T.video.playing = false; commit(); };
     const jp = $('.asStudent #join'); if (jp) jp.disabled = true;
-    $('#viewAs').onchange = e => { viewAs = e.target.checked; paint(); };
+    $('#viewAs').onchange = e => { viewAs = e.target.checked; paint(); if (viewAs) setTimeout(() => { const l = $('.asl'); if (l) window.scrollTo({ top: l.getBoundingClientRect().top + scrollY - 76, behavior: 'smooth' }); }, 60); };      // the whole screen of the student fits under the bar
     $('#startClock').onclick = () => { T.started = Date.now(); commit(); };
     $('#finish').onclick = () => { finishing = !finishing; paint(); window.scrollTo(0, 0); };
     $$('[data-crit]', app).forEach(b => b.onclick = () => { const c = (T.crit[st.id] = T.crit[st.id] || {}), k = b.dataset.crit, v = +b.dataset.c; if (c[k] === v) delete c[k]; else c[k] = v; save('T', T); fillAll(); });
@@ -1718,7 +1770,6 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
       }
       $$('[data-gsc]').forEach(el => { const gs = stageById(el.dataset.gsc), s = gmLive(gs), hist = Object.values((T.gmHist || {})[gs.id] || {}), D = s ? gmDerive(gs, s, gmVerdict(gs, s)) : null, last = hist[hist.length - 1]; el.textContent = D && (s.log.length || D.placed) ? D.got + '/' + D.max : last ? last.got + '/' + last.max : ''; });
       const stu = $('#stu'); if (stu) {
-        if (viewAs && !stageById(T.stage) && !finishing && joinSeen !== !!R.joined) paint();      // the student has just joined: show the same waiting screen
         const online = Date.now() - rAt < 9000, sv = stageById(R.view), k = lag(), al = $('#lag'), asl = $('.asl[data-asl]', app);
         if (al) { const h = k ? lagHtml(k) : ''; if (al._h !== h) { al._h = h; al.innerHTML = h; al.className = 'lag ' + k; al.hidden = !h; } }
         if (asl) { const tx = k ? 'NOT on the student\u2019s screen now. This is what the student sees after catching up' : 'This is exactly what the student sees now' + (T.stage ? '' : ' (no stage opened yet)'); if (asl.textContent !== tx) asl.textContent = tx; }
@@ -1728,6 +1779,7 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
     }
   }
   function paintStatus() {
+    if (ROLE === 'teacher') mirrorPaint();
     const up = net.up.filter(Boolean).length, el = $('#net'); if (!el) return;
     const other = ROLE === 'teacher' ? Date.now() - rAt < 9000 : Date.now() - gAt < 9000;
     el.className = 'net ' + (up ? (other ? 'good' : 'half') : 'bad');
@@ -1749,7 +1801,7 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
   // a click on a moving picture makes it big; another click makes it small again
   document.addEventListener('click', e => { const f = e.target.closest && e.target.closest('figure.art'); if (f && !pointOn) f.classList.toggle('big'); });
   $('#unitName').textContent = UNIT.title;
-  if (S.joined && ROLE === 'student') ytLoad();
+  if (S.joined && ROLE === 'student' && !MIRROR) ytLoad();
   paint(); netStart();
 })();
 
