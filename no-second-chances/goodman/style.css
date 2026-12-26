@@ -1,4 +1,4 @@
-:root{color-scheme:only light}      /* a phone or browser in dark mode must not recolour the page: it made the white cards black */
+:root{color-scheme:only light}@media(prefers-color-scheme:dark){:root{color-scheme:only light}}      /* a phone or browser in dark mode must not recolour the page: it made the white cards black */
 /* Live lesson pages. Two looks: the default colours, and body.brand-neutral at the end of this file. */
 :root{--teal:#0E8388;--tealD:#0A5458;--coral:#FB6A5A;--ink:#1E2A2E;--page:#FBF8F3;--line:#D9E6E5;--tealL:#E3F0F0;--ok:#1F8A4C;--okw:#E2F4E9;--bad:#B42318;--badw:#FBE5E2;--muted:#5B6E70;--r:10px}
 *{box-sizing:border-box;min-width:0}
@@ -647,10 +647,10 @@ body.mirror :is(button,input,textarea,select,a,.pick){pointer-events:none}.mvid{
 .gm.look-cards .gdef{background:none;border:0;box-shadow:none;min-height:0;padding:6px 4px;color:#FFE27A;font:800 clamp(24px,3.1vw,38px)/1.2 Montserrat,system-ui,sans-serif;text-shadow:0 2px 3px rgba(0,0,0,.45);text-wrap:balance}
 .gm.look-cards :is(.gopt,.gbigc) span{text-wrap:balance}
 .gm.look-cards .gstk{align-self:center}.gstk .gpile{margin:-10px 0 2px}
-.gfan{display:flex;justify-content:center;height:120px;margin:4px 0 8px}.gfan span{width:78px;aspect-ratio:5/7;margin:0 -16px;border-radius:9px;background:#fff;color:#1B2230;box-shadow:0 6px 14px rgba(0,0,0,.45),inset 0 0 0 1px #CFC6B2;font:700 22px/1 Georgia,serif;padding:8px;box-sizing:border-box;display:grid;align-content:start;justify-items:start;transform-origin:50% 130%}.gfan .su{width:18px;height:18px}.gfan .c1,.gfan .c2{color:#C8203F}.gfan .c0{rotate:-18deg}.gfan .c1{rotate:-6deg}.gfan .c2{rotate:6deg}.gfan .c3{rotate:18deg}
+.gfan{display:flex;justify-content:center;height:120px;margin:4px 0 8px}.gfan>span{width:78px;aspect-ratio:5/7;margin:0 -16px;border-radius:9px;background:#fff;color:#1B2230;box-shadow:0 6px 14px rgba(0,0,0,.45),inset 0 0 0 1px #CFC6B2;font:700 22px/1 Georgia,serif;padding:8px;box-sizing:border-box;display:grid;align-content:start;justify-items:start;transform-origin:50% 130%}.gfan .su{width:18px;height:18px}.gfan .c1,.gfan .c2{color:#C8203F}.gfan .c0{rotate:-18deg}.gfan .c1{rotate:-6deg}.gfan .c2{rotate:6deg}.gfan .c3{rotate:18deg}
 .gm.look-cards .gstake{background:rgba(38,24,14,.82);box-shadow:inset 0 0 0 2px rgba(255,226,122,.35);color:#fff}
 @media(min-width:761px){.gm.look-cards .gdeal .gopts.gbacks{gap:clamp(12px,2vw,22px)}.gm.look-cards .gdeal .gback{flex:0 0 var(--cw);margin:0;border-radius:12px}}
-@media(max-width:760px){.gfan{height:100px}.gfan span{width:64px}}
+@media(max-width:760px){.gfan{height:100px}.gfan>span{width:64px}}
 .gm.look-cards .gdef{border:0!important;font-family:Montserrat,system-ui,sans-serif!important}.gm.look-cards .gopen{margin:14px auto auto}.gm.look-cards .gask{text-wrap:balance}
 .look-cards .gq{container:cardq/inline-size;width:100%}
 /* a narrow table on a computer, such as the teacher's own trial beside the list of stages */
@@ -726,11 +726,11 @@ body.play.small .gm[data-fmt=match]{overflow:visible;overflow:clip}
 @media(max-width:560px) and (max-height:700px),(max-height:500px) and (min-width:560px){body.play.small .gm.look-cards .gopt{font-size:13.5px;padding:0 5px}}
 /* the faces: plain white, the word large and dark in the middle. Its size follows the card and the longest word */
 .gm.look-cards .gopt,.look-cards .gbigc{background:#fff;color:#15181F}.gm.look-cards .gopt{container-type:inline-size;padding:0 4px;place-content:center stretch;place-items:center}
-.gm.look-cards .gopt>span{display:block;width:100%;font:500 16px/1.14 Georgia,"Noto Serif","Times New Roman",serif;font-size:min(calc(var(--cap,16)*1cqw),calc(94cqw/(var(--ln,8)*.53)));letter-spacing:0}
 .look-cards .gbigc{font-family:Georgia,"Noto Serif","Times New Roman",serif;font-weight:500}.look-cards .gbigc u{display:none}
 @media(min-width:1000px){html:not(.low) .gm.look-cards{--cw:min(21%,clamp(150px,calc((var(--uvh,1vh)*100 - 480px)/2),215px))}}
 /* one suit for each card, in all four corners; no letters, lighter type */
-.gm.look-cards .gopt :is(i,em){left:0;right:0;width:auto;display:flex;justify-content:space-between;padding:0 7cqw;font-size:0}.gm.look-cards .gopt i{top:7cqw;bottom:auto}.gm.look-cards .gopt em{bottom:7cqw;top:auto;transform:rotate(180deg)}
-.gm.look-cards .gopt :is(i,em) .su{width:15cqw;height:15cqw}
-.gm.look-cards .gopt:is(:nth-child(1),:nth-child(3)) :is(i,em),.gfan :is(.c0,.c2){color:#C8203F}.gm.look-cards .gopt:is(:nth-child(2),:nth-child(4)) :is(i,em),.gfan :is(.c1,.c3){color:#1B2230}
-.gm.look-cards .gopt>span{font-weight:400}.gm.look-cards .gdef,.gm.look-cards .gask{font-weight:600}.gm.look-cards :is(.gline b,.gopen .go1,.gemb b){font-weight:700}
+.gm.look-cards .gdef,.gm.look-cards .gask{font-weight:600}.gm.look-cards :is(.gline b,.gopen .go1,.gemb b){font-weight:700}
+/* each card is a picture (see facePic in app.js); the word under it is for screen readers */
+.gm .gfw,.gm.look-cards .gopt>.gfw{position:absolute;inset:0;z-index:0;opacity:1;width:auto;margin:0;transform:none;overflow:hidden;border-radius:inherit;pointer-events:none;box-shadow:none;background:none}.gfw .gface{position:absolute;left:0;top:0;width:133.334%;max-width:none;height:100%;display:block}.gm.look-cards .gopt,.gm.look-cards .gopt:is(.ok,.no,.sel,.right){background:none}.gm.look-cards .gopt>span:not(.gfw){position:absolute;inset:0;z-index:-1;opacity:0;font-size:12px;overflow:hidden}
+.gm.look-cards .gopt:not(.ok,.no,.sel,.right){box-shadow:0 10px 20px rgba(0,0,0,.5)}.gfan>span{position:relative;background:none;box-shadow:0 6px 14px rgba(0,0,0,.45)}
+.look-cards .gback,.look-cards .gopts.flip .gopt::before{background:var(--back) 0 0/133.334% 100% no-repeat;box-shadow:0 8px 16px rgba(0,0,0,.5)}.look-cards .gopts.flip .gopt::before{box-shadow:none}

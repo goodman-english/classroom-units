@@ -1029,7 +1029,30 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
   function phEnd() { phStop(); gmRefresh(); }
   function phSet(k, id, ms) { clearTimeout(phT); ph = { k, id, at: Date.now(), ms }; phT = setTimeout(phEnd, ms); push(0); }
   const SUITS = ['M0 -10C6 -4 11 0 11 5C11 9 6 11 2 7C2 10 3 12 5 13H-5C-3 12 -2 10 -2 7C-6 11 -11 9 -11 5C-11 0 -6 -4 0 -10Z', 'M0 12C-8 4 -12 1 -12 -4C-12 -11 -3 -12 0 -5C3 -12 12 -11 12 -4C12 1 8 4 0 12Z', 'M0 -13L9 0L0 13L-9 0Z', 'M-1.5 5C-3 8 -8 9 -10.5 5C-12.500 1 -9 -3 -5.500 -2C-8 -6 -5 -12 0 -12C5 -12 8 -6 5.500 -2C9 -3 12.500 1 10.500 5C8 9 3 8 1.500 5C1.500 9 3 12 5 13H-5C-3 12 -1.500 9 -1.500 5Z'];
-  const SUIT = [1, 0, 2, 3], corners = i => suitSvg(SUIT[i]) + suitSvg(SUIT[i]);      // one suit for each card, in all four corners: hearts, spades, diamonds, clubs
+  // The cards are drawn as pictures. Phone browsers in dark mode repaint white areas and dark letters, some of them whatever the page asks for,
+  // but they leave photos alone. What counts as a photo is guessed from the number of colours, and a white card has few. So each picture has a
+  // strip of many colours on its right, which is cut off on the page (.gfw). The word also stays in the button as text, for screen readers.
+  const SUIT = [1, 0, 2, 3], CW = 480, CH = 672, STRIP = 160, facePics = {};      // one suit for each card, in all four corners: hearts, spades, diamonds, clubs
+  function cardPic(key, draw) {
+    if (!facePics[key]) { const c = document.createElement('canvas'); c.width = CW + STRIP; c.height = CH; const g = c.getContext('2d'); g.fillStyle = '#FFFFFF'; g.fillRect(0, 0, CW + STRIP, CH); g.save(); g.beginPath(); g.rect(0, 0, CW, CH); g.clip(); draw(g); g.restore(); for (let y = 0; y < CH / 16; y++) for (let x = 1; x < STRIP / 16; x++) { const n = y * 10 + x; g.fillStyle = 'rgb(' + [n * 37 % 256, n * 83 % 256, n * 149 % 256] + ')'; g.fillRect(CW + x * 16, y * 16, 16, 16); } facePics[key] = c.toDataURL('image/png'); }
+    return facePics[key];
+  }
+  const facePic = (w, i) => cardPic(i + w, g => {
+    g.fillStyle = '#FFFFFF'; g.fillRect(0, 0, CW, CH); g.fillStyle = i % 2 ? '#1B2230' : '#C8203F';
+    [[66, 70, 1], [CW - 66, 70, 1], [66, CH - 70, -1], [CW - 66, CH - 70, -1]].forEach(([x, y, up]) => { g.save(); g.translate(x, y); g.scale(2.7, 2.7 * up); g.fill(new Path2D(SUITS[SUIT[i]])); g.restore(); });
+    if (!w) return;
+    const parts = w.match(/\S*?-+\s*|\S+\s*/g) || [w], font = px => g.font = '400 ' + px + 'px Georgia,"Noto Serif","Times New Roman",serif', wide = t => g.measureText(t.trim()).width;
+    const lines = max => parts.reduce((l, x) => { if (l.length && wide(l[l.length - 1] + x) <= max) l[l.length - 1] += x; else l.push(x); return l; }, []);
+    let px = 104, max = CW * .85, l; for (; px > 40; px -= 2) { font(px); l = lines(max); if (l.every(x => wide(x) <= max) && l.length * px * 1.14 <= (l.length > 2 ? 330 : 300) && (l.length < 4 || px <= 72)) break; }
+    for (const n = l.length; max > 80; max -= 8) { const q = lines(max); if (q.length > n || q.some(x => wide(x) > max)) break; l = q; }      // lines of about the same length
+    g.fillStyle = '#15181F'; g.textAlign = 'center'; g.textBaseline = 'middle'; l.forEach((x, k) => g.fillText(x.trim(), CW / 2, CH / 2 + (k - (l.length - 1) / 2) * px * 1.14));
+  });
+  const backPic = () => cardPic('back', g => {
+    g.fillStyle = '#FFFFFF'; g.fillRect(0, 0, CW, CH); g.save(); g.beginPath(); g.rect(26, 26, CW - 52, CH - 52); g.clip(); g.fillStyle = '#8E1F3F'; g.fillRect(0, 0, CW, CH);
+    g.strokeStyle = 'rgba(255,226,150,.42)'; g.lineWidth = 4; for (let x = -CH; x < CW + CH; x += 30) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x + CH, CH); g.moveTo(x, 0); g.lineTo(x - CH, CH); g.stroke(); } g.restore();
+    [[84, '#F3D58A'], [75, '#8E1F3F'], [48, '#F3D58A']].forEach(([q, c]) => { g.fillStyle = c; g.beginPath(); g.arc(CW / 2, CH / 2, q, 0, TAU); g.fill(); });
+  });
+  const faceImg = (w, i) => '<span class="gfw" aria-hidden="true"><img class="gface" alt="" draggable="false" src="' + facePic(w, i) + '"></span>';
   const suitSvg = i => '<svg class="su su' + i + '" viewBox="-14 -14 28 28" aria-hidden="true"><path d="' + SUITS[i] + '"/></svg>';
   const burstSvg = fill => { let p = ''; const n = 16; for (let i = 0; i < n * 2; i++) { const a = i * Math.PI / n, R = i % 2 ? 74 + (i * 7 % 5) : 97 + (i * 13 % 9); p += (R * 1.35 * Math.sin(a)).toFixed(1) + ',' + (-R * .72 * Math.cos(a)).toFixed(1) + ' '; } return '<svg class="gburst" viewBox="-150 -84 300 168" preserveAspectRatio="none" aria-hidden="true"><polygon points="' + p + '" fill="#141414" transform="translate(5 5)"/><polygon points="' + p + '" fill="' + fill + '" stroke="#141414" stroke-width="5" stroke-linejoin="round"/></svg>'; };
   // the chips, drawn here. What can be bet follows what the student still has: up to three round sums, and always everything ("All in")
@@ -1069,7 +1092,7 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
   function bonusEnd(st) { const s = gmRound(st); if (!bon || !s) return phEnd(); bon.T.forEach(clearTimeout); const look = bon.look; bon = null; phSet('between', gmId(s), 1900); sfx('between', look); gmRefresh(); }
   function phHtml(st, s, D, look, p) {
     const N = D.N, name = D.fmt === 'show' ? 'The Word Show' : GF[D.fmt][0], skip = '<button type="button" class="gskip" data-g="skip" aria-label="Skip"><span>Tap to skip</span></button>', q = s.ack + 1;
-    if (p.k === 'open' && look === 'cards') return '<div class="gph groom"><div class="gtable"><div class="gemb"><div class="gfan" aria-hidden="true">' + [0, 1, 2, 3].map(i => '<span class="c' + i + '">' + suitSvg(SUIT[i]) + '</span>').join('') + '</div><b>Win or lose</b></div></div></div>' + skip;      // the whole table from further away; then the view moves in until the felt fills the screen
+    if (p.k === 'open' && look === 'cards') return '<div class="gph groom"><div class="gtable"><div class="gemb"><div class="gfan" aria-hidden="true">' + [0, 1, 2, 3].map(i => '<span class="c' + i + '">' + faceImg('', i) + '</span>').join('') + '</div><b>Win or lose</b></div></div></div>' + skip;      // the whole table from further away; then the view moves in until the felt fills the screen
     if (p.k === 'open') return '<div class="gph"><div class="gsign">' + (look === 'comic' ? burstSvg('#FFE14D') : '') + '<small>' + (look === 'comic' ? 'The amazing' : look === 'studio' ? 'Live from the studio' : look === 'cards' ? 'Take a seat' : esc(UNIT.title)) + '</small><b>' + (look === 'comic' && D.fmt === 'show' ? 'Word Show!' : name) + '</b></div>' + (['comic', 'studio', 'cards'].includes(look) ? '<p class="gcap">' + (look === 'comic' ? 'In this issue: ' : '') + esc(UNIT.title) + '</p>' : '') + '</div>' + skip;
     if (p.k === 'lock') { const l = s.log[s.log.length - 1]; return '<div class="gph"><div class="grev wait">' + bigCard(l[1], st.game.quiz[l[0]].indexOf(l[1]), look) + '<p class="gcap">' + (look === 'comic' ? 'Will it hold?' : D.fmt === 'bet' ? 'Your bet: ' + l[2] : 'Is it the right answer?') + '</p></div></div>'; }
     if (p.k === 'bonus') return bonusHtml() + '<button type="button" class="gsnd gnob" data-g="skip">No bonus, thanks</button>';
@@ -1085,7 +1108,7 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
     const fmt = D.fmt, N = D.N, defs = st.game.defs, k = (vd && vd.k) || {};
     const look = x.look, clue = d => { const g = st.game.gaps && st.game.gaps[d]; return g ? esc(g).replace('___', '<span class="ggap"></span>') : esc(defs[d]); };
     const mv = (MIRROR ? MV.cal : CALM.matches) ? '<button type="button" class="gsnd" data-g="move" title="This device asks pages to keep still. Switch it on to see the games move.">Movement: ' + (moveOn() ? 'on' : 'off') + '</button>' : '';
-    if (s.go === false && !ended) return '<div class="gopen">' + (look === 'cards' ? '<div class="gfan" aria-hidden="true">' + [0, 1, 2, 3].map(i => '<span class="c' + i + '">' + suitSvg(SUIT[i]) + '</span>').join('') + '</div>' : '') + '<p class="go1">' + (fmt === 'show' ? 'The Word Show' : GF[fmt][0]) + '</p><p class="go2">' + GF[fmt][1] + '</p><div class="gobtn"><button type="button" class="btn pri big gstart" data-g="start">Start playing</button><button type="button" class="gsnd" data-g="snd" title="Sound on or off">Sound: ' + (sndOn() || (MIRROR && MV.snd) ? 'on' : 'off') + '</button>' + mv + '</div></div>';
+    if (s.go === false && !ended) return '<div class="gopen">' + (look === 'cards' ? '<div class="gfan" aria-hidden="true">' + [0, 1, 2, 3].map(i => '<span class="c' + i + '">' + faceImg('', i) + '</span>').join('') + '</div>' : '') + '<p class="go1">' + (fmt === 'show' ? 'The Word Show' : GF[fmt][0]) + '</p><p class="go2">' + GF[fmt][1] + '</p><div class="gobtn"><button type="button" class="btn pri big gstart" data-g="start">Start playing</button><button type="button" class="gsnd" data-g="snd" title="Sound on or off">Sound: ' + (sndOn() || (MIRROR && MV.snd) ? 'on' : 'off') + '</button>' + mv + '</div></div>';
     const curD = isQ(fmt) ? (s.ack < N ? s.order[s.ack] : null) : isWh(fmt) ? s.cur : D.cur;
     const dots = (fmt === 'match' ? defs.map((_, i) => D.res[i] === 1 ? 'ok' : D.res[i] === 0 ? 'no' : s.place[i] ? 'cur' : '') : s.order.map(d => D.res[d] === 1 ? 'ok' : D.res[d] === 0 ? 'no' : d === curD ? 'cur' : '')).map(c => '<i class="' + c + '"></i>').join('');
     const head = mid => '<div class="gmh"><b class="gmt">' + GF[fmt][0] + '</b><span class="gmp">' + mid + '</span><span class="gdots" aria-hidden="true">' + dots + '</span><span class="gms' + (x.fresh >= 0 && D.pts !== undefined ? ' hit' : '') + '">' + (D.pts === undefined ? 'Score ' + D.got + ' / ' + N : (fmt === 'bet' ? D.pts + (D.pts === 1 ? ' chip' : ' chips') : D.pts + ' points')) + '</span><button type="button" class="gsnd" data-g="snd" title="Sound on or off">Sound: ' + (sndOn() || (MIRROR && MV.snd) ? 'on' : 'off') + '</button>' + mv + '</div>';
@@ -1094,7 +1117,7 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
       defs.map((d, i) => '<tr class="' + (D.res[i] === 1 ? 'ok' : D.res[i] === 0 || D.done ? 'no' : '') + '"><td>' + (D.res[i] === 1 ? '\u2713' : D.res[i] === 0 || D.done ? '\u2717' : '\u00b7') + '</td><td><b>' + esc(k[i] || '\u2014') + '</b></td><td>' + esc(d) + '</td></tr>').join('') + '</table>' +
       (ended ? '' : '<button type="button" class="btn pri big" data-g="again">Play again</button>') + '</div>';
     const wait = x.late ? 'Waiting for your teacher\u2019s page \u2026' : 'Checking \u2026';
-    const optHtml = (w, i, d, cls, off, mark) => '<button type="button" class="gopt' + cls + '" data-g="opt" data-d="' + d + '" data-w="' + esc(w) + '"' + (off ? ' disabled' : '') + '><i>' + (look === 'cards' ? corners(i) : 'ABCD'[i]) + '</i> <span' + (look === 'cards' ? ' style="--ln:' + Math.max(5, ...w.split(/\s+|(?<=-)/).map(x => x.length)) + ';--cap:' + (w.length > 18 ? 16 : w.length > 11 ? 18.5 : 21) + '"' : '') + '>' + esc(w) + '</span>' + (look === 'cards' ? '<em>' + corners(i) + '</em>' : '') + (mark || '') + '</button>';
+    const optHtml = (w, i, d, cls, off, mark) => '<button type="button" class="gopt' + cls + '" data-g="opt" data-d="' + d + '" data-w="' + esc(w) + '"' + (off ? ' disabled' : '') + '>' + (look === 'cards' ? faceImg(w, i) : '<i>' + 'ABCD'[i] + '</i> ') + '<span>' + esc(w) + '</span>' + (mark || '') + '</button>';
     const learn = (d, pick) => (vd.m && vd.m[d] ? '<span class="glearn"><b>' + esc(pick) + '</b> means: ' + esc(vd.m[d]) + '</span>' : '') + (vd.y && vd.y[d] ? '<span class="glearn">' + esc(vd.y[d]) + '</span>' : '');
     // one hand of cards after the bet: the same four cards from the moment they turn over until the chips are paid out or taken away
     const handPanel = d => {
@@ -1309,6 +1332,7 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
       const h = gmBoardHtml(st); if (box._sig !== h) { box._sig = h; box.innerHTML = h; }
       return;
     }
+    if (!facePics.back && CARDS) document.documentElement.style.setProperty('--back', 'url(' + backPic() + ')');
     const live = mode === 'student' || mode === 'trial'; let s, vd, ended;
     if (live) { vd = gmSeen(st); ended = mode === 'student' && !!G.ended[st.id]; if (!vd || !fmtOk(vd.fmt)) return clear(); s = gmEnsure(st, vd); }
     else { s = gmLive(st); vd = gmVerdict(st, s); ended = !!T.ended[st.id]; if (vd.fmt === 'ww') return clear(); if (!s) s = gmNew(vd.fmt + ':' + vd.n, st.game.defs.length, true); }
