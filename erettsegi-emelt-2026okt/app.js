@@ -266,8 +266,8 @@
     const head = k => { const m = kindOf(st) ? as(k, () => mark(st)) : null, w = stateOf(k), sent = RS[k].sub[st.id]; return '<button type="button" class="gname" data-stu="' + esc(k) + '" title="See this student\u2019s page"><i class="dot' + (onl(k) ? ' on' : '') + '"></i>' + esc(nameOf(k)) + '</button><small>' + (m ? m.got + '/' + m.max : '') + (sent ? ' <b class="gsent">sent</b>' : '') + (w ? ' <em>' + w + '</em>' : '') + '</small>'; };
     if (kindOf(st)) {
       const say = (f, v) => { if (st.type === 'two') return v; if (st.type === 'choice' || st.type === 'focus') { const i = 'ABCD'.indexOf(v); return i < 0 ? '' : (st.letters || 'ABCD')[i]; } return v; }, ms = L.map(k => as(k, () => mark(st)));
-      return '<table class="gtab' + (L.length > 4 ? ' lots' : '') + '"><thead><tr><th></th><th>Key</th>' + L.map(k => '<th>' + head(k) + '</th>').join('') + '</tr></thead><tbody>' + Object.entries(st.keys).map(([f, acc]) => '<tr><td class="n1">' + esc((st.items || []).find(x => x.id === f && st.type === 'order') ? st.items.find(x => x.id === f).text : f) + '</td><td class="gkey">' + esc(say(f, acc[0])) + '</td>' +
-        L.map((k, i) => { const a = RS[k].ans[st.id] || {}, v = st.type === 'two' ? [a[f + 'a'], a[f + 'b']].filter(Boolean).join(' \u2026 ') : a[f]; return '<td class="' + (!v ? '' : ms[i].f[f] > 0 ? 'ok' : 'no') + '">' + esc(say(f, v || '')) + '</td>'; }).join('') + '</tr>').join('') + '</tbody></table>';
+      return '<table class="gtab' + (L.length > 4 ? ' lots' : '') + '"><thead><tr><th></th><th>Key</th>' + L.map(k => '<th>' + head(k) + '</th>').join('') + '</tr></thead><tbody>' + Object.entries(st.keys).map(([f, acc]) => '<tr><td class="n1">' + esc((st.items || []).find(x => x.id === f && st.type === 'order') ? st.items.find(x => x.id === f).text : f) + '</td><td class="gkey">' + (T.ended[st.id] || SH.s.has(f) ? esc(say(f, acc[0])) : '<button type="button" class="gshow" data-gkey="' + esc(f) + '">Show</button>') + '</td>' +
+        L.map((k, i) => { const a = RS[k].ans[st.id] || {}, v = st.type === 'two' ? [a[f + 'a'], a[f + 'b']].filter(Boolean).join(' \u2026 ') : a[f]; return '<td class="' + (!v || !(T.ended[st.id] || RS[k].sub[st.id] || SH.s.has(f)) ? '' : ms[i].f[f] > 0 ? 'ok' : 'no') + '">' + esc(say(f, v || '')) + '</td>'; }).join('') + '</tr>').join('') + '</tbody></table>';
     }
     return '<ul class="glist">' + L.map(k => {
       let x = '';
@@ -292,6 +292,7 @@
     const g = $('#group'), st = stageById(viewId); if (g) { const x = cur === '*' ? groupHtml(st) : ''; if (g._h !== x) { g._h = x; g.innerHTML = x; g.hidden = !x; } }
   }
   if (ROLE === 'teacher') document.addEventListener('click', e => {
+    const gk = e.target.closest && e.target.closest('[data-gkey]'); if (gk) { SH.s.add(gk.dataset.gkey); fillAll(); return; }
     const c = e.target.closest && e.target.closest('[data-stu],[data-show1],#stuOut'); if (!c || c.disabled) return;
     if (c.id === 'stuOut') { T.gone[cur] = 1; T.show = null; settle(); commit(); }
     else if (c.dataset.stu) choose(c.dataset.stu);
@@ -303,7 +304,7 @@
 
   function studentSnap() {
     return { type: 's', sid: S.sid, name: S.name || '', old: !!S.old, ver: VER, hid: document.visibilityState === 'hidden', ans: S.ans, sub: S.sub, gm: S.gm, joined: S.joined, view: G.stage, vid: vidReport(), tr: Object.keys(G.tr), ph: phReport(),
-      ui: { w: document.documentElement.clientWidth, h: innerHeight, sy: Math.round(scrollY), z: +document.documentElement.style.getPropertyValue('--z') || 1, fit: fitMem.k, snd: sndOn(), cal: CALM.matches, mov: moveOn() } };
+      ui: { w: document.documentElement.clientWidth, h: innerHeight, sy: Math.round(scrollY), z: +document.documentElement.style.getPropertyValue('--z') || 1, fit: fitMem.k, snd: sndOn(), cal: CALM.matches, mov: moveOn(), xw: S.xw || {}, tap: tapping() } };
   }
   const phReport = () => ph ? { k: ph.k, id: ph.id, ms: ph.ms, key: ph.k + ph.at, el: Date.now() - ph.at, bon: bon ? { cards: bon.cards, pos: bon.pos, down: !!bon.down, won: bon.won, look: bon.look, cap: ($('.gbon .gcap', app) || {}).textContent || '' } : null } : null;
   if (ROLE === 'student' && !MIRROR && !BOARD) { let sT = 0; const tell = () => { clearTimeout(sT); sT = setTimeout(() => push(0), 250); }; window.addEventListener('scroll', tell, { passive: true }); window.addEventListener('resize', tell); }
@@ -313,7 +314,7 @@
     window.addEventListener('message', e => {
       if (e.source !== window.parent || e.origin !== location.origin || !e.data || !e.data.mir) return; if (e.data.back) { mirFree(false); mirFollow(); return; } const { t, s, tr, vh } = e.data, before = sig(); ['--uvh', '--usvh'].forEach(n => document.documentElement.style.setProperty(n, vh / 100 + 'px')); lowScreen(vh);
       Object.assign(MV, s.ui || {}); document.documentElement.style.setProperty('--z', MV.z); const zp = $('.zp'); if (zp) zp.textContent = Math.round(MV.z * 100) + '%'; calmSet();
-      S.ans = s.ans || {}; S.sub = s.sub || {}; S.gm = s.gm || {}; S.joined = !!s.joined; S.seen = { ...(t.reopen || {}) }; S.wipeSeen = t.wipe; S.focusSeen = t.focus; G = t; G.tr = tr; gAt = Date.now();
+      S.xw = MV.xw || {}; S.ans = s.ans || {}; S.sub = s.sub || {}; S.gm = s.gm || {}; S.joined = !!s.joined; S.seen = { ...(t.reopen || {}) }; S.wipeSeen = t.wipe; S.focusSeen = t.focus; G = t; G.tr = tr; gAt = Date.now();
       const p = s.ph; if (!p) { if (ph) phStop(); } else if (!ph || ph.key !== p.key) { phStop(); if (p.ms - p.el > 0 || p.k === 'bonus') { ph = { k: p.k, id: p.id, ms: p.ms, at: Date.now() - p.el, key: p.key }; if (p.k !== 'bonus') phT = setTimeout(phEnd, p.ms - p.el); } }
       if (ph && p && p.bon) bon = { ...p.bon, T: [] };
       const moved = before !== sig(); if (moved) paint(); else fillAll(); gmRefresh();
@@ -384,7 +385,7 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
       const tr = G.tr; G = mine(m, S.sid); G.tr = {}; (m.trOn || []).forEach(k => { if (tr[k]) G.tr[k] = tr[k]; });
       const back = Date.now() - gAt > 5000; gAt = Date.now(); if (back) push(0);
       let wiped = false;
-      if (G.wipe && G.wipe !== S.wipeSeen) { S.wipeSeen = G.wipe; S.ans = {}; S.sub = {}; S.seen = {}; S.gm = {}; save('S', S); wiped = true; const ap = $('#app'); if (ap) ap.innerHTML = ''; push(); }
+      if (G.wipe && G.wipe !== S.wipeSeen) { S.wipeSeen = G.wipe; S.xw = {}; S.ans = {}; S.sub = {}; S.seen = {}; S.gm = {}; save('S', S); wiped = true; const ap = $('#app'); if (ap) ap.innerHTML = ''; push(); }
       // "Resume task" on the teacher's side unlocks a submitted task
       for (const [id, n] of Object.entries(G.reopen || {})) if ((S.seen[id] || 0) < n) { S.seen[id] = n; S.sub[id] = false; save('S', S); push(); }
       if (G.focus && G.focus !== S.focusSeen) { S.focusSeen = G.focus; save('S', S); flash(); }
@@ -708,9 +709,9 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
         st.bank.map(([L, w]) => '<button type="button" class="opt" data-bl="' + L + '"' + (mode === 'student' ? '' : ' disabled') + '><i>' + L + '</i> <span>' + esc(w) + '</span></button>').join('') + '</div></div>';
     }
     if (st.type === 'two') h += '<ol class="lines two">' + st.items.map(it => { let k = 0; return '<li class="' + (it.ex ? 'exline' : '') + '"><b class="n">' + it.id + '</b><span>' + esc(it.text).replace(/\{([^}]*)\}/g, (m, w) => w ? '<span class="exw">' + w + '</span>' : '<input data-f="' + it.id + 'ab'[k++] + '" class="mid" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"' + (mode !== 'student' ? ' readonly tabindex="-1"' : '') + '>') + (it.ex ? '' : ' <span class="key" data-k="' + it.id + '"></span>') + '</span></li>'; }).join('') + '</ol>';
-    if (st.type === 'lines') h += '<ol class="lines xw">' + st.items.map(it => '<li class="' + (it.ex ? 'exline' : '') + '"><b class="n">' + esc(it.id) + '</b><span>' + (it.ex ? esc(it.text) + (it.ans ? ' <span class="exw">' + esc(it.ans) + '</span>' : '') : it.words.map(([a, w, z]) => '<span class="nb">' + esc(a) + '<button type="button" class="wd" data-f="' + it.id + '" data-v="' + esc(w) + '">' + esc(w) + '</button>' + esc(z) + '</span>').join(' ') + ' <button type="button" class="wd okw" data-f="' + it.id + '" data-v="\u2713" aria-label="This line is correct">\u2713</button> <span class="key" data-k="' + it.id + '"></span>') + '</span></li>').join('') + '</ol>';
+    if (st.type === 'lines') h += '<ol class="lines xw">' + st.items.map(it => '<li class="' + (it.ex ? 'exline' : '') + '"' + (it.ex ? '' : ' data-xl="' + it.id + '"') + '><b class="n">' + esc(it.id) + '</b><span>' + (it.ex ? esc(it.text) + (it.ans ? ' <span class="exw">' + (it.ans === '\u2713' ? '\u2713 Correct' : '\u2717 Incorrect: ' + esc(it.ans)) + '</span>' : '') : it.words.map(([a, w, z]) => '<span class="nb">' + esc(a) + '<button type="button" class="wd" data-f="' + it.id + '" data-v="' + esc(w) + '">' + esc(w) + '</button>' + esc(z) + '</span>').join(' ') + ' <span class="xb"><button type="button" class="xbt" data-f="' + it.id + '" data-v="\u2713">\u2713 Correct</button><button type="button" class="xbt" data-x="' + it.id + '" data-v="\u2717">\u2717 Incorrect</button><span class="xsay" hidden></span></span> <span class="key" data-k="' + it.id + '"></span>') + '</span></li>').join('') + '</ol>';
     if (st.type === 'mcq') {
-      h += '<p class="txt">' + textWithGaps(st.text, mode, n => '<span class="g"><b class="n">' + n + '</b><span class="pick" data-show="' + n + '">&nbsp;</span>' + (n === '0' ? '' : '<span class="key" data-kw="' + n + '"></span>') + '</span>') + '</p>' + '<p class="pophint">Click a gap to see its four options.</p>' + '<div class="opts' + (mode === 'student' ? ' pop' : '') + '">';
+      h += '<p class="txt">' + textWithGaps(st.text, mode, n => '<span class="g"><b class="n">' + n + '</b><span class="pick" data-show="' + n + '">&nbsp;</span>' + (n === '0' ? '' : '<span class="key" data-kw="' + n + '"></span>') + '</span>') + '</p>' + '<p class="pophint">' + (mode === 'teacher' ? 'Click a gap to see its four options, then an option to see if it is right.' : 'Click a gap to see its four options.') + '</p>' + '<div class="opts' + (mode === 'student' ? ' pop' : ' tlist') + '">';
       for (const [n, opts] of Object.entries(st.options)) {
         h += '<div class="optrow' + (n === '0' ? ' exline' : '') + '" data-row="' + n + '"><b class="n">' + n + '</b>' + opts.map((o, i) => {
           const L = 'ABCD'[i];
@@ -777,6 +778,7 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
     return '<section class="stage" data-stage="' + st.id + '"><header class="sh"><div><p class="kick">' + esc(st.model || UNIT.title) + '</p><h2>' + esc(st.title) + '</h2><p class="instr">' + esc(st.instr || '') + '</p></div>' +
       (st.art && ANIM[st.art] ? '<figure class="art"><canvas data-art="' + esc(st.art) + '" role="img" aria-label="' + esc(st.artCaption || '') + '"></canvas>' + (st.artCaption ? '<figcaption>' + esc(st.artCaption) + '</figcaption>' : '') + '</figure>' : '') + '</header>' + leadHtml(st) + '<div class="body">' + bodyHtml(st, mode) + '</div><div class="foot" data-foot></div><div data-tr></div></section>';
   }
+  const tapping = () => MIRROR ? !!MV.tap : matchMedia('(pointer: coarse)').matches;      // "tap" on a phone or tablet, "click" on a computer
   // put the answers, the marks and (when allowed) the key into a built stage
   function fill(root, st, mode, ans, marks, keys, locked) {
     if (!root) return;
@@ -803,19 +805,24 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
       if (locked) $$('.bgap.on,.bank.open', root).forEach(x => x.classList.remove('on', 'open'));
     }
     $$('.opts.pop', root).forEach(o => { const all = !!keys; o.classList.toggle('all', all); if (all) { $$('.optrow.open', o).forEach(r => r.classList.remove('open')); $$('.gapsp', root).forEach(x => x.remove()); } });
+    if (st.type === 'lines') $$('[data-xl]', root).forEach(li => {      // Correct = the tick; Incorrect opens the line, and the student picks the extra word
+      const id = li.dataset.xl, v = ans[id] || '', word = v && v !== '\u2713' ? v : '', on = !!word || (!v && mode === 'student' && !!((S.xw || {})[st.id] || {})[id]), bx = $('[data-x]', li), say = $('.xsay', li);
+      li.classList.toggle('xopen', on); bx.classList.toggle('sel', on); bx.disabled = mode !== 'student' || !!locked; if (mode === 'student') $$('.wd', li).forEach(w => { w.disabled = !on || !!locked; });
+      const txt = word ? 'Extra word: ' + word : on && !locked ? (tapping() ? 'Tap the extra word' : 'Click the extra word') : ''; say.hidden = !txt; say.classList.toggle('got', !!word); say.classList.toggle('ok', !!word && !!marks && marks.f[id] > 0); say.classList.toggle('no', !!word && !!marks && marks.f[id] === 0); if (say.textContent !== txt) say.textContent = txt;
+    });
     const optsOn = !!((ROLE === 'teacher' ? T.opts : G.opts) || {})[st.id];
     root.classList.toggle('withopts', optsOn);
     if (st.instrOpts) { const ins = $('.instr', root); if (ins) ins.textContent = optsOn ? st.instrOpts : st.instr; }
     $$('[data-pick]', root).forEach(b => { b.classList.toggle('sel', ans[b.dataset.pick] === b.dataset.w); b.disabled = !!locked; });
     if (optsOn && mode === 'student') $$('input[data-f]', root).forEach(el => { el.readOnly = true; });
     $$('[data-kw]', root).forEach(k => { const v = keys && keys[k.dataset.kw], L = v && (Array.isArray(v) ? v[0] : v), w = L && st.options && st.options[k.dataset.kw] && st.options[k.dataset.kw]['ABCD'.indexOf(L)]; k.textContent = w ? L + ' ' + w : ''; });
-    $$('[data-k]', root).forEach(k => { const v = keys && keys[k.dataset.k]; k.textContent = v ? (Array.isArray(v) ? v.join(' / ') : v) : ''; });
+    $$('[data-k]', root).forEach(k => { const v = keys && keys[k.dataset.k]; k.textContent = !v ? '' : st.type === 'lines' ? ([].concat(v)[0] === '\u2713' ? 'correct' : [].concat(v)[0]) : Array.isArray(v) ? v.join(' / ') : v; });
     $$('[data-adj]', root).forEach(a => { $('b', a).textContent = marks ? marks.f[a.dataset.adj] + '/' + (st.marksEach || 1) : '–'; });
     $$('[data-ord]', root).forEach(b => { const f = b.dataset.ord, v = ans[f] || ''; b.disabled = mode !== 'student' || !!locked; $('.ordn', b).textContent = v; b.classList.toggle('sel', !!v); b.classList.toggle('ok', !!marks && marks.f[f] > 0); b.classList.toggle('no', !!marks && marks.f[f] === 0); });
     $$('[data-was]', root).forEach(p => { const gs = goalsStage(), a = gs && (((ROLE === 'teacher' ? R.ans : S.ans) || {})[gs.id] || {})[p.dataset.was]; p.textContent = a ? 'Before the lesson: ' + RATE[a - 1] : ''; });
     $$('[data-crit]', root).forEach(b => b.classList.toggle('sel', String(((T.crit || {})[st.id] || {})[b.dataset.crit]) === b.dataset.c));
     const rb = $('[data-rule]', root);
-    if (rb) { const rule = mode === 'teacher' ? st.rule : mode === 'preview' ? (T.ended[st.id] ? st.rule : null) : (G.rules || {})[st.id], want = rule ? mode + rule.length : ''; if (rb.dataset.on !== want) { rb.dataset.on = want; rb.innerHTML = rule ? '<div class="rule"><h3>The rules' + (mode === 'teacher' ? ' (the student sees them after End task)' : '') + '</h3><ul>' + rule.map(x => '<li>' + rich(x) + '</li>').join('') + '</ul></div>' : ''; } }
+    if (rb) { const rule = mode === 'teacher' ? st.rule : mode === 'preview' ? (T.ended[st.id] ? st.rule : null) : (G.rules || {})[st.id], want = rule ? mode + rule.length : ''; if (rb.dataset.on !== want) { rb.dataset.on = want; const ul = rule ? '<ul>' + rule.map(x => '<li>' + rich(x) + '</li>').join('') + '</ul>' : ''; rb.innerHTML = !rule ? '' : mode === 'teacher' ? '<details class="rule"><summary>The rules (the student sees them after End task)</summary>' + ul + '</details>' : '<div class="rule"><h3>The rules</h3>' + ul + '</div>'; } }
     const wc = $('[data-wc]', root); if (wc) wc.textContent = (String(ans.w || '').trim().match(/\S+/g) || []).length;
   }
 
@@ -1688,7 +1695,13 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
           else a3[id] = String(Object.keys(a3).filter(k => a3[k]).length + 1);
           save('S', S); push(0); fillAll(); return;
         }
+        const xb = e.target.closest('button[data-x]');
+        if (xb) {      // "Incorrect": asks for the extra word; pressed again it takes the choice back
+          if (xb.disabled) return; const id = xb.dataset.x, a5 = (S.ans[st.id] = S.ans[st.id] || {}), x5 = ((S.xw = S.xw || {})[st.id] = S.xw[st.id] || {}), was = xb.classList.contains('sel');
+          a5[id] = ''; if (was) delete x5[id]; else x5[id] = 1; save('S', S); push(0); fillAll(); return;
+        }
         const b = e.target.closest('button[data-f]'); if (!b || b.disabled) return;
+        if (st.type === 'lines') { const x6 = ((S.xw = S.xw || {})[st.id] = S.xw[st.id] || {}); if (b.dataset.v === '\u2713') delete x6[b.dataset.f]; else x6[b.dataset.f] = 1; }
         const op = b.closest('.optrow.open'); if (op) setTimeout(() => { op.classList.remove('open'); $$('.gapsp', stage).forEach(x => x.remove()); }, 250);
         const a = (S.ans[st.id] = S.ans[st.id] || {}); a[b.dataset.f] = a[b.dataset.f] === b.dataset.v ? '' : b.dataset.v; save('S', S); push(0); fillAll();
       });
@@ -1791,6 +1804,31 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
     wake(); document.addEventListener('visibilitychange', wake); document.addEventListener('pointerdown', wake);
   })();
 
+  /* ---------- teacher: no answer is on the page before a click, so the page can be on a shared screen. An option shows right or wrong
+     when it is clicked; where there are no options, a click on the gap shows the answer. A second click hides it again. Moving to
+     another stage hides everything. After "End task" the student has the key too, so all of it is shown ---------- */
+  const SH = { id: null, s: new Set() };
+  const isRight = (st, f, v) => { const k = [].concat((st.keys || {})[f] || []); return v === '\u2717' ? !k.includes('\u2713') : k.includes(v) || (!!st.choices && k.some(x => norm(x) === norm(v))); };
+  const optOf = b => [b.dataset.x || b.dataset.pick || b.dataset.f, b.dataset.v || b.dataset.w];
+  const OPTS = 'button[data-f][data-v],button[data-pick],button[data-x]';
+  const askable = st => !!st.keys && EXAM.concat('lead').includes(st.type);
+  function keysShown(st) {
+    if (T.ended[st.id] || !askable(st)) return st.keys; if (SH.id !== st.id) { SH.id = st.id; SH.s.clear(); }
+    const o = {}; for (const f of Object.keys(st.keys)) if (SH.s.has(f) || [].concat(st.keys[f]).some(v => SH.s.has(f + '|' + v))) o[f] = st.keys[f];
+    return o;
+  }
+  function tReveal(root, st) {
+    if (!askable(st)) return; const live = !T.ended[st.id];
+    $$(OPTS, root).forEach(b => { const [f, v] = optOf(b), on = live && SH.s.has(f + '|' + v), r = on && isRight(st, f, v); b.disabled = !live; b.classList.toggle('tok', r); b.classList.toggle('tno', on && !r); });
+    $$('.key', root).forEach(k => k.classList.toggle('khid', live && !k.dataset.kw && !k.textContent && (st.type !== 'lines' || (SH.s.has(k.dataset.k + '|\u2717') && isRight(st, k.dataset.k, '\u2717')))));
+    if (st.type === 'lines' && live) $$('[data-xl]', root).forEach(li => { const say = $('.xsay', li); if ($('.khid', li)) { say.hidden = false; say.className = 'xsay'; say.textContent = (tapping() ? 'Tap' : 'Click') + ' the extra word, or:'; } });
+  }
+  function tAsk(st, e) {
+    if (pointOn || T.ended[st.id]) return; const b = e.target.closest(OPTS); let id = '';
+    if (b) id = optOf(b).join('|'); else { const g = e.target.closest('.key:not([data-kw]),input[data-f],.bgap,.ordb'), box = g && (g.closest('.g') || g.closest('li,.lead-item')), k = box && $('.key', box); if (k) id = k.dataset.k || k.dataset.kb; }
+    if (!id) return; if (SH.s.has(id)) SH.s.delete(id); else SH.s.add(id); fillAll();
+  }
+
   /* ---------- teacher: a click on a gap shows its options beside it, as on the student's page (a copy to look at: only the student answers) ---------- */
   let tPop = null;
   function popShow(st) {
@@ -1878,7 +1916,7 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
       if (T.video.own) vTools += '<label class="sw" title="On: the student starts, stops and rewinds the copy on the student page."><input type="checkbox" id="vFree"' + (T.video.free ? ' checked' : '') + '> Student controls video</label>';
     }
     const vt = $('.vtools', dock); if (vt) { vt.innerHTML = viewAs ? '' : vTools; vt.hidden = !vTools || viewAs; }
-    const online = Date.now() - rAt < 9000;
+    const online = Date.now() - rAt < 9000, navTop = ($('.tnav') || {}).scrollTop || 0;
     app.innerHTML = '<div class="tgrid"><aside class="tnav' + (PLAN ? ' paced' : '') + '"><div class="navh">Stages <span>' + (PLAN ? PLAN.total : UNIT.stages.reduce((a, s) => a + s.min, 0)) + ' min</span></div>' + (PLAN ? '<p id="paceLine"></p>' : '') + nav + (PLAN ? '<button type="button" class="btn ghost" id="paceDemo" hidden>Show me how the bar moves (40 seconds)</button>' : '') +
       '<div class="navf"><button type="button" class="btn" id="startClock">' + (T.started ? 'Restart the clock' : 'Start the clock') + '</button><button type="button" class="btn pri" id="finish">Finish lesson</button><button type="button" class="btn ghost" id="wipe" title="Clears the stages, the marks and the answers on this computer">Clear all answers</button></div></aside>' +
       (notesOpen ? '<aside class="tnotes" id="tnotes"><div class="nh"><b>Teacher notes</b><span>Visible only to you</span><button type="button" id="notesX" title="Close the notes">\u2715</button></div><p>' + esc(st.notes || '') + '</p>' + (isGame(st) ? '<table class="pairs">' + st.pairs.map(p => '<tr><td><b>' + esc(p[0]) + '</b></td><td>' + esc(p[1]) + (p[2] ? '<br><i lang="hu">' + esc(p[2]) + '</i>' : '') + '</td></tr>').join('') + '</table>' : '') + '</aside>' : '') +
@@ -1891,6 +1929,7 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
     let tt = $('#topTools'); if (!tt) { tt = document.createElement('span'); tt.id = 'topTools'; tt.className = 'toptools'; $('.top').insertBefore(tt, $('.ctl')); }
     tt.innerHTML = '<button type="button" class="btn" id="shareBtn" title="The student\'s link and its QR code, on a page without answers: safe to show on a shared screen">Student link</button>' + (PLAN && PLAN.page && !PANEL ? '<button type="button" class="btn" id="planBtn" title="Opens your lesson plan in a window of its own, on the left of the screen. Only you see it: don\'t share that window">Lesson plan</button>' : '') + '<span class="pg"><button type="button" class="btn" id="stBack" title="Previous stage"' + (idx ? '' : ' disabled') + '>\u2039</button><b class="cnt">' + (idx + 1) + ' / ' + UNIT.stages.length + '</b><button type="button" class="btn" id="stNext" title="Next stage"' + (idx < UNIT.stages.length - 1 ? '' : ' disabled') + '>\u203A</button></span>' +
       tools.replace('>Teacher notes<', '>Notes<') + '<label class="sw view"><input type="checkbox" id="viewAs"' + (viewAs ? ' checked' : '') + (cur === '*' ? ' disabled' : '') + '> Student view</label>' + topTools + '<button type="button" class="btn' + (pointOn ? ' co' : '') + '" id="ptBtn" title="' + (pointOn ? 'Pointer is on: click a sentence, a gap or a line and it lights up on the student\'s screen. Click it again to clear. Click this button to switch the pointer off.' : 'Switch on, then click a sentence, a gap or a line: it lights up on the student\'s screen') + '">Point</button>';
+    $('.tnav').scrollTop = navTop;
     $('#shareBtn').onclick = shareOpen;
     if ($('#planBtn')) $('#planBtn').onclick = planOpen;
     if (PLAN) { $('#foldBtn').onclick = () => { foldOpen = !(foldOpen || DONE.has(viewId)); if (!foldOpen && DONE.has(viewId)) goTo(PLAN.steps.find(p => p.id).id); else paint(); }; $('#paceDemo').onclick = () => { paceDemo = Date.now(); pacePaint(); }; pacePaint(); planSay(); }
@@ -1934,6 +1973,7 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
     const grs = $('#gmRestart'); if (grs) grs.onclick = () => { fresh(); const here = T.stage === st.id; gmSent = here && !trialOn(st) ? st.id : null; commit(); const m = $('#gmMsg'); if (m && !here) m.textContent = 'The student is on another task now. To bring the student here, press \u201c' + (T.stage ? 'Send student here' : 'Start: send student here') + '\u201d.'; };
     const gsd = $('#gmSend'); if (gsd) gsd.onclick = () => { trial = null; phStop(); clearTimeout(landT); scoreStop(); rsfxStop(); rlvStop(); fresh(); T.stage = st.id; if (!T.started) T.started = Date.now(); gmSent = st.id; commit(); };
     const gty = $('#gmTry'); if (gty) gty.onclick = () => { trial = trialOn(st) ? null : { id: st.id, s: null }; gmSel = null; phStop(); if (!trial) { clearTimeout(landT); scoreStop(); rsfxStop(); rlvStop(); } paint(); };
+    if (askable(st) && !finishing && !viewAs) { const sg = $('.stage', app); if (sg) sg.addEventListener('click', e => tAsk(st, e)); }
     if (trialOn(st)) { const sg = $('.stage', app); if (sg) { gmWire(sg, st); sg.addEventListener('click', e => { const gb = e.target.closest('[data-g]'); if (gb && !gb.disabled) gmClick(st, gb); }); } }
     if (st.type === 'mcq' && !finishing && !viewAs) { const sg = $('.stage', app); if (sg) sg.addEventListener('click', e => { if (pointOn || e.target.closest('.tpop')) return; const pk = e.target.closest('.pick[data-show]'), n = pk && pk.dataset.show !== '0' ? pk.dataset.show : null; tPop = n && !(tPop && tPop.n === n) ? { id: st.id, n } : null; popShow(st); }); }
     const wsc = $('#wwScore'); if (wsc) wsc.oninput = () => { T.wwScore = wsc.value; save('T', T); };
@@ -2123,7 +2163,7 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
         const st = stageById(root.dataset.stage), has = R.sub[st.id] || T.ended[st.id];
         setTimeout(() => { if (!viewAs) applyPoint(root, st); });
         if (viewAs) { const sn = teacherSnap(); fill(root, st, 'preview', R.ans[st.id], has ? sn.marks[st.id] : null, sn.keys[st.id], true); }
-        else fill(root, st, 'teacher', R.ans[st.id], marked(st) && has ? mark(st) : null, st.keys, true);
+        else fill(root, st, 'teacher', R.ans[st.id], marked(st) && has ? mark(st) : null, keysShown(st), true); if (!viewAs) tReveal(root, st);
         const foot = $('[data-foot]', root);
         if (foot && viewAs) {
           const open = OPEN.includes(st.type), exam = EXAM.includes(st.type) && !st.keysless;
@@ -2190,6 +2230,14 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
   $('#unitName').textContent = UNIT.title;
   if (S.joined && ROLE === 'student' && !MIRROR) ytLoad();
   paint(); netStart();
+})();
+
+/* tell the stylesheet how much of the window the bars at the top and at the bottom take, so that each column can fill the rest and scroll on its own */
+(function () {
+  if (!window.ResizeObserver) return; const set = (n, e) => document.documentElement.style.setProperty(n, (e ? e.offsetHeight : 0) + 'px');
+  const top = document.querySelector('.top'); if (top) new ResizeObserver(() => set('--topH', top)).observe(top);
+  let aud = null; const ro = new ResizeObserver(() => set('--audH', aud && aud.isConnected ? aud : null));
+  new MutationObserver(() => { const a = document.getElementById('audbar'); if (a === aud) return; aud = a; ro.disconnect(); if (a) ro.observe(a); set('--audH', a); }).observe(document.body, { childList: true });
 })();
 
 /* teacher: tell the stylesheet how tall the video box is, so the stages list can sit beside it */
