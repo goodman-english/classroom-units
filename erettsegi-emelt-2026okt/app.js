@@ -20,6 +20,9 @@
     return h;
   })());
   const PANEL = ROLE === 'teacher' && H.get('panel') === '1';
+  // home.html: the student works alone, without the teacher. Every task is open, the page marks a task after Submit, and the result goes to the
+  // Practice log of the course, through the Course Tests app. It talks to no relay and keeps its answers apart from the lesson's
+  const HOME = ROLE === 'student' && window.HOMEWORK === true, kHome = H.get('h');
   if (PANEL) document.body.classList.add('panel');
   const Q = new URLSearchParams(location.search);
   const room = H.get('r'), kRoom = H.get('k'), kTeach = H.get('t');
@@ -32,7 +35,7 @@
   const $$ = (s, r) => [...(r || document).querySelectorAll(s)];
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const app = $('#app');
-  if (!room || !kRoom || (ROLE === 'teacher' && !kTeach)) {
+  if (!room || !kRoom || (ROLE === 'teacher' && !kTeach) || (HOME && !kHome)) {
     app.innerHTML = '<div class="gate"><h1>This link is not complete</h1><p>Please open the full link your teacher sent you.</p></div>'; return;
   }
 
@@ -56,7 +59,7 @@
     catch (e) { app.innerHTML = '<div class="gate"><h1>The teacher link is not valid</h1><p>Open the teacher link from the file “links (keep private)”.</p></div>'; return; }
   }
   if (ROLE === 'student' && !window.UNIT && window.UNIT_ENC) {      // exam papers: the student's file is locked with the key in the student's link
-    try { window.UNIT = await open(window.UNIT_ENC, roomKey); }
+    try { window.UNIT = await open(window.UNIT_ENC, HOME ? await impKey(kHome) : roomKey); }
     catch (e) { app.innerHTML = '<div class="gate"><h1>This link is not complete</h1><p>Please ask your teacher to send the link again.</p></div>'; return; }
   }
   const UNIT = window.UNIT;
@@ -67,7 +70,7 @@
   const LOCAL = /^(localhost|127\.0\.0\.1)$/.test(location.hostname);   // try-out on one computer: the two tabs talk directly, nothing goes online
 
   /* ---------- storage ---------- */
-  const LS = 'gcu:' + room + ':' + (BOARD ? 'board' : ROLE);
+  const LS = 'gcu:' + room + ':' + (BOARD ? 'board' : HOME ? 'home' + (H.get('try') ? 'try' : '') : ROLE);
   const load = (k, d) => { if (MIRROR) return d; try { return JSON.parse(localStorage.getItem(LS + ':' + k)) || d; } catch (e) { return d; } };
   const save = (k, v) => { if (MIRROR || (BOARD && k !== 'B')) return; if (k === 'T') v.savedAt = Date.now(); try { localStorage.setItem(LS + ':' + k, JSON.stringify(v)); } catch (e) { } };
 
@@ -137,7 +140,7 @@
   const near = !LOCAL && !MIRROR && window.BroadcastChannel ? new BroadcastChannel('gcu-near:' + room) : null;
   if (near) near.onmessage = async e => { const d = e.data || {}; if (!wanted(d.t) || !(BOARD || d.t === TP('c'))) return; try { netIn(await open(d.body)); } catch (x) { } };
   function netStart() {
-    if (MIRROR) { mirrorStart(); return; }
+    if (HOME) return; if (MIRROR) { mirrorStart(); return; }
     if (LOCAL) {
       const ch = new BroadcastChannel('live-lesson:' + room);
       net.c = [{ publish: (t, body) => ch.postMessage({ t, body }) }]; net.up = [true];
@@ -165,7 +168,7 @@
       netIn(m);
     });
   }
-  function relink(ms) { if (!LOCAL && !MIRROR) RELAYS.forEach((u, i) => { if (Date.now() - net.heard[i] > ms) link(i); }); }      // silent for too long: a fresh connection
+  function relink(ms) { if (!LOCAL && !MIRROR && !HOME) RELAYS.forEach((u, i) => { if (Date.now() - net.heard[i] > ms) link(i); }); }      // silent for too long: a fresh connection
   function netIn(m) {
     if (!m || !m.n) return;
     if (ROLE === 'teacher' && m.type !== 's' && m.type !== 'c') {
@@ -190,7 +193,7 @@
     clearTimeout(wT); waiting = false; push(0); paint();
   }
   async function sendMsg(obj, to) {
-    if (passive || MIRROR || (waiting && obj.type !== 'who')) return;
+    if (passive || MIRROR || HOME || (waiting && obj.type !== 'who')) return;
     if (ROLE === 'teacher') { obj.inst = INST; obj.born = born; }
     obj.n = net.lastOut = Math.max(Date.now(), net.lastOut + 1);
     const body = await seal(obj), t = to || topicOut;
@@ -1633,7 +1636,7 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
         : '<div class="gate"><p class="kick">' + esc(UNIT.level) + ' · ' + UNIT.minutes + ' minutes</p><h1>' + esc(UNIT.title) + '</h1><p class="sub">' + esc(UNIT.subtitle) + '</p>' + NAME + '<button class="btn pri big" id="join">Join the lesson</button><p class="small">Your teacher can see what you type on this page while the lesson is on.</p></div>';
   }
   function paintStudent() {
-    if (BOARD) boardTools();
+    if (BOARD) boardTools(); if (HOME) { homeSync(); if (!S.joined || !G.stage) { homeList(); return; } }
     const st = stageById(G.stage); if (!S.joined || !isGame(st)) playMode(false);
     if (!S.joined) {
       showVideo(false); if ($('#jname', app)) return;      // the name is being typed: leave the page alone
@@ -1719,6 +1722,7 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
     else if (sub) fh = '<span class="tag">\u2713 Sent</span>';
     else fh = '<button type="button" class="btn pri" id="submit">Send</button>';
     if (m && (sub || ended)) fh += '<span class="score">Score: ' + m.got + ' / ' + m.max + '</span>';
+    if (HOME) { homeFoot(st, foot); fillAll(); return; }
     foot.innerHTML = fh;
     const sb = $('#submit', foot); if (sb) sb.onclick = () => { S.sub[st.id] = true; save('S', S); push(0); paint(); };
     const ub2 = $('#unsub', foot); if (ub2) ub2.onclick = () => { S.sub[st.id] = false; save('S', S); push(0); paint(); };
@@ -1737,6 +1741,65 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
     }
     fillAll();
   }
+  /* ---------- homework: the student alone ---------- */
+  const HT = !HOME ? [] : (() => { const all = UNIT.stages.filter(x => x.type !== 'cover'), w = (H.get('do') || '').split(',').filter(Boolean), some = all.filter(x => w.includes(x.id)); return some.length ? some : all; })();      // do=l1,l2 in the link: only these tasks
+  function homeSync() {      // the part of the teacher's page: marks and key, for tasks that were submitted
+    if (S.at && !HT.some(x => x.id === S.at)) S.at = null; G.stage = S.joined ? S.at || null : null; G.marks = {}; G.keys = {}; G.rules = {};
+    for (const st of HT) if (S.sub[st.id] && marked(st)) { R = { ...blank(), ans: S.ans }; G.marks[st.id] = mark(st); G.keys[st.id] = Object.fromEntries(Object.entries(st.keys).map(([f, k]) => [f, k[0]])); if (st.rule) G.rules[st.id] = st.rule; }
+  }
+  const HW = HOME && UNIT.homework || {}, TRY = HOME && !!H.get('try');      // try=1: the teacher looks at it, nothing is recorded
+  if (HOME && HW.show) { S.name = HW.show; S.joined = true; }
+  const homeGo = id => { S.at = id; save('S', S); app.innerHTML = ''; paint(); window.scrollTo(0, 0); };
+  function homeState(st) { const m = G.marks[st.id], a = S.ans[st.id] || {}; return S.sub[st.id] ? '<em class="hdone">\u2713 ' + (m ? m.got + ' / ' + m.max : 'Submitted') + '</em>' : Object.values(a).some(v => String(v || '').trim()) ? '<em class="hopen">Started</em>' : ''; }
+  function homeList() {
+    showVideo(false); const jn0 = $('#jname', app); if (jn0 && !S.joined) return;
+    const left = HT.filter(x => !S.sub[x.id]).length;
+    app.innerHTML = '<section class="stage homel"><p class="kick">Homework</p><h1>' + esc(UNIT.title) + '</h1><p class="sub">' + esc(UNIT.subtitle) + '</p>' +
+      (S.joined ? '<p class="instr">' + (left ? esc(S.name) + ', choose a task. You can stop and come back later: your answers are saved on this device.' : 'Well done, ' + esc(S.name) + '. You have submitted ' + (HT.length > 1 ? 'every task.' : 'your homework.')) + (HW.show ? '' : ' <button type="button" class="lk" id="hName">Not ' + esc(S.name) + '?</button>') + '</p><ol class="hlist">' + HT.map(x => '<li><button type="button" class="btn" data-hgo="' + x.id + '"><span>' + esc(x.nav) + '</span>' + homeState(x) + '</button></li>').join('') + '</ol><div data-hsend></div>'
+        : NAME + '<p class="hmiss" hidden>Please write your name first.</p><p><button type="button" class="btn pri big" id="hStart">Start</button></p><p class="small">Submit each task when you are ready. Then you see your score and the answers, and your result goes to your teacher.</p>') + '</section>';
+    if (!S.joined) { const jn = $('#jname'), go = () => { const n = jn.value.trim(); if (!n) { $('.hmiss', app).hidden = false; jn.focus(); return; } S.name = n; S.joined = true; save('S', S); app.innerHTML = ''; if (HT.length === 1) homeGo(HT[0].id); else paint(); }; jn.value = S.name || ''; jn.onkeydown = e => { if (e.key === 'Enter') go(); }; $('#hStart').onclick = go; return; }
+    $$('[data-hgo]', app).forEach(b => b.onclick = () => homeGo(b.dataset.hgo)); if ($('#hName')) $('#hName').onclick = () => { S.joined = false; S.at = null; save('S', S); app.innerHTML = ''; paint(); }; homeSay();
+  }
+  function homeEmpty(st) { const a = S.ans[st.id] || {}, no = f => !String(a[f] || '').trim(); return !st.keys ? (no('w') ? 1 : 0) : Object.keys(st.keys).filter(f => st.type === 'two' ? no(f + 'a') || no(f + 'b') : no(f)).length; }
+  function homeFoot(st, foot) {
+    const i = HT.indexOf(st), nx = HT.slice(i + 1).concat(HT.slice(0, i)).find(x => !S.sub[x.id]), sub = !!S.sub[st.id], m = G.marks[st.id];
+    foot.innerHTML = (sub && !m ? '<div class="hfoot"><button type="button" class="btn pri" id="hCopy">Copy my text</button><span>Then paste it into an email to your teacher.</span></div>' : '') + '<div class="hfoot">' + (sub ? (m ? '<span class="score">Score: ' + m.got + ' / ' + m.max + '</span>' : '<span class="tag done">\u2713 Submitted</span>') + '<span data-hsend></span>' : '<button type="button" class="btn pri big" id="hSubmit">Submit</button><span class="hmiss" hidden></span>') + '</div><div class="hfoot"><button type="button" class="btn" id="hAll">\u2039 All tasks</button>' +
+      (sub ? '<button type="button" class="btn" id="hAgain">' + (m ? 'Do this task again' : 'Change my text') + '</button>' : '') + (nx && nx !== st ? '<button type="button" class="btn' + (sub ? ' pri' : '') + '" id="hNext">Next: ' + esc(nx.nav) + ' \u203a</button>' : '') + '</div>';
+    const bd = $('.body', app); let top = $('.hres', app); if (sub && bd && !top) { top = document.createElement('div'); top.className = 'hres'; bd.before(top); } if (top) { if (sub) top.innerHTML = '<b>' + (m ? 'Score: ' + m.got + ' / ' + m.max : '\u2713 Submitted') + '</b><span data-hsend></span>'; else top.remove(); }
+    const hc = $('#hCopy', foot); if (hc) hc.onclick = () => homeCopy(hc, st.nav + '\n\n' + ((S.ans[st.id] || {}).w || '')); $('#hAll', foot).onclick = () => homeGo(null); const n = $('#hNext', foot); if (n) n.onclick = () => homeGo(nx.id); homeSay();
+    const ag = $('#hAgain', foot); if (ag) ag.onclick = () => { S.sub[st.id] = false; if (m) { S.ans[st.id] = {}; if (S.xw) delete S.xw[st.id]; } homeGo(st.id); };
+    const sb = $('#hSubmit', foot); if (sb) sb.onclick = () => {
+      const e = homeEmpty(st), ms = $('.hmiss', foot);
+      if (e && !sb.dataset.sure) { ms.hidden = false; if (!st.keys) { ms.textContent = 'Write your text first.'; return; } sb.dataset.sure = 1; sb.textContent = 'Submit anyway'; ms.textContent = e === 1 ? 'One answer is still empty.' : e + ' answers are still empty.'; return; }
+      S.sub[st.id] = true; S.tries = S.tries || {}; S.tries[st.id] = (S.tries[st.id] || 0) + 1; homeSync(); S.outAt = Date.now(); homeRow(st); save('S', S); app.innerHTML = ''; paint(); window.scrollTo(0, 0); homeSend();
+    };
+  }
+  async function homeCopy(b, t) { let ok = false; try { await navigator.clipboard.writeText(t); ok = true; } catch (e) { const x = document.createElement('textarea'); x.value = t; document.body.appendChild(x); x.select(); try { ok = document.execCommand('copy'); } catch (e2) { } x.remove(); } b.textContent = ok ? '\u2713 Copied' : 'Please select the text and copy it'; }
+  function homeRow(st) {      // one marked task = one practice test in the Course Tests app: the answers in the order of the key, as the student saw them. A text has no score and stays here
+    if (TRY || !HW.exec || !marked(st)) return; const a = S.ans[st.id] || {};
+    const say = f => { const v = st.type === 'two' ? (a[f + 'a'] || a[f + 'b'] ? (a[f + 'a'] || '').trim() + ' \u2026 ' + (a[f + 'b'] || '').trim() : '') : a[f]; if (!v) return ''; if (st.type === 'bank') { const b = st.bank.find(x => x[0] === v); return b ? b[0] + ') ' + b[1] : v; } if (st.type === 'choice' || st.type === 'focus') return st.items.find(x => x.id === f).options['ABCD'.indexOf(v)] || ''; return String(v).trim().replace(/[.,;:!?]+$/, ''); };
+    (S.out = S.out || []).push({ id: S.sid + '-' + st.id + '-' + S.tries[st.id], test: HW.prefix + '-' + st.id, nav: st.nav, score: G.marks[st.id].got + ' / ' + G.marks[st.id].max, answers: [Object.keys(st.keys).map(say)] });
+  }
+  let hwTo = null, hwFrame = 0;
+  function homeSay() {
+    const q = S.out || [], n = q.length, busy = n && Date.now() - (S.outAt || 0) < 35000, t = TRY ? 'Trial: nothing is recorded' : n ? busy ? 'Sending to your teacher \u2026' : 'Not sent to your teacher yet. This page tries again by itself; please keep it open.' : Object.keys(S.sub).some(k => { const x = HT.find(y => y.id === k); return S.sub[k] && x && marked(x); }) ? '\u2713 Sent to your teacher' : '';
+    const here = S.at && HT.find(x => x.id === S.at), txt = here && !marked(here);
+    $$('[data-hsend]', app).forEach(e => { e.className = 'hsend' + (n && !busy ? ' wait' : ''); e.textContent = txt && !TRY ? '' : t; if (n && !busy && !txt) { const b = document.createElement('button'); b.type = 'button'; b.className = 'lk'; b.textContent = 'Copy my results'; b.title = 'You can paste them into an email to your teacher'; b.onclick = () => homeCopy(b, UNIT.title + '\n' + q.map(r => r.nav + ': ' + r.score).join('\n')); e.append(' ', b); } });
+  }
+  function homeSend() {      // through a small page of the Course Tests app in a hidden frame: it marks the answers, writes the row in the Practice log and says so. Only then does the row leave the queue
+    homeSay(); const q = S.out || []; if (!q.length || TRY || !HW.exec) return; if (navigator.onLine === false) return;
+    if (!hwTo) { if (Date.now() - hwFrame < 40000) return; hwFrame = Date.now(); const o = $('#hwFrame'); if (o) o.remove(); const f = document.createElement('iframe'); f.id = 'hwFrame'; f.title = 'Sending'; f.setAttribute('aria-hidden', 'true'); f.tabIndex = -1; f.src = HW.exec + '?p=' + HW.page + '&course=' + HW.course; document.body.appendChild(f); return; }
+    if (Date.now() - (q[0].sent || 0) < 180000) return; q[0].sent = Date.now(); save('S', S);      // one at a time, and no second try for three minutes, not even after a reload: every row the app writes counts as an attempt
+    hwTo.w.postMessage({ hw: 'row', id: q[0].id, course: HW.course, student: HW.student || S.name, test: q[0].test, answers: q[0].answers }, hwTo.o);
+  }
+  if (HOME) window.addEventListener('message', e => {
+    const d = e.data; if (!d || !d.hw || !/^https:\/\/[\w-]+\.googleusercontent\.com$/.test(e.origin)) return;
+    if (d.hw === 'ready') { hwTo = { w: e.source, o: e.origin }; homeSend(); }
+    if (d.hw === 'done') { S.out = (S.out || []).filter(r => r.id !== d.id); S.outAt = Date.now(); save('S', S); homeSay(); homeSend(); }
+    if (d.hw === 'fail') { const x = (S.out || []).find(z => z.id === d.id); if (x) { x.sent = Date.now() - 150000; save('S', S); } homeSay(); }      // refused: again in half a minute
+  });
+  if (HOME) { setInterval(homeSend, 20000); window.addEventListener('online', homeSend); setTimeout(homeSend, 1500); setInterval(homeSay, 5000); }
+
   /* ---------- the page to share ---------- */
   function boardFoot(st) {
     const f = $('[data-foot]', app); if (!f || !hasAns(st) || isGame(st)) { if (f) f.innerHTML = ''; return; }
@@ -1856,6 +1919,20 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
     cp.focus();
   }
 
+  /* ---------- teacher: the link for homework, for all the tasks or some of them ---------- */
+  function homeOpen() {
+    if ($('#share')) return; const all = UNIT.stages.filter(x => x.type !== 'cover'), base = new URL('home.html', location.href.split(/[?#]/)[0]).href + '#r=' + room + '&k=' + kRoom + '&h=' + UNIT.homework.key;
+    const w = document.createElement('div'); w.id = 'share'; w.className = 'hwbox'; w.setAttribute('role', 'dialog'); w.setAttribute('aria-modal', 'true'); w.setAttribute('aria-label', 'Homework');
+    w.innerHTML = '<button type="button" class="btn" id="shareX">\u2715 Close</button><div class="shin"><h1>Homework</h1><p class="shs">' + esc(UNIT.title) + '</p><p>The student works alone and submits each task. Only then do the score and the answers show. Each score goes into the Practice log of the course, also when this page is closed. A written text has no score: the student copies it into an email to you.</p><fieldset><legend>Which tasks?</legend><p><button type="button" class="lk" data-hall="1">All</button> \u00b7 <button type="button" class="lk" data-hall="">None</button></p>' +
+      all.map(x => '<label><input type="checkbox" value="' + x.id + '" checked> ' + esc(x.nav) + '</label>').join('') + '</fieldset><div class="shl"><input readonly aria-label="The homework link"><button type="button" class="btn pri" id="shareCopy">Copy the link</button></div><p class="hrow"><a class="btn" id="homeTry" target="_blank" rel="noopener">Try it yourself</a>' + (UNIT.homework.sheet ? '<a class="btn" target="_blank" rel="noopener" href="' + esc(UNIT.homework.sheet) + '">See the results</a>' : '') + '</p></div>';
+    document.body.appendChild(w); document.body.classList.add('sharing'); const inp = $('.shl input', w), cp = $('#shareCopy', w), bx = $$('input[type=checkbox]', w);
+    const url = () => { const on = bx.filter(b => b.checked).map(b => b.value); inp.value = on.length ? base + (on.length < bx.length ? '&do=' + on.join(',') : '') : ''; inp.placeholder = 'Choose at least one task'; cp.disabled = !on.length; $('#homeTry', w).href = (inp.value || base) + '&try=1'; }; url(); bx.forEach(b => b.onchange = url); $$('[data-hall]', w).forEach(b => b.onclick = () => { bx.forEach(x => { x.checked = !!b.dataset.hall; }); url(); });
+    const close = () => { w.remove(); document.body.classList.remove('sharing'); document.removeEventListener('keydown', key, true); const b = $('#homeBtn'); if (b) b.focus(); }, key = e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); } else if (e.key.startsWith('Arrow')) e.stopPropagation(); };
+    document.addEventListener('keydown', key, true); $('#shareX', w).onclick = close; inp.onclick = () => inp.select();
+    cp.onclick = async () => { let ok = false; try { await navigator.clipboard.writeText(inp.value); ok = true; } catch (e) { inp.focus(); inp.select(); try { ok = document.execCommand('copy'); } catch (e2) { } } cp.textContent = ok ? '\u2713 Copied: paste it into your email' : 'Press Ctrl+C to copy'; if (!ok) inp.select(); setTimeout(() => { cp.textContent = 'Copy the link'; }, 4000); };
+    cp.focus();
+  }
+
   /* ---------- teacher: the lesson plan. The bar beside the stages moves with the clock at the planned pace. It never waits,
      never adapts and never opens a stage. The plan itself opens in a window of its own ---------- */
   let foldOpen = false, paceDemo = 0;
@@ -1927,10 +2004,10 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
         : stageHtml(st, 'teacher')) +
       '</main></div>';
     let tt = $('#topTools'); if (!tt) { tt = document.createElement('span'); tt.id = 'topTools'; tt.className = 'toptools'; $('.top').insertBefore(tt, $('.ctl')); }
-    tt.innerHTML = '<button type="button" class="btn" id="shareBtn" title="The student\'s link and its QR code, on a page without answers: safe to show on a shared screen">Student link</button>' + (PLAN && PLAN.page && !PANEL ? '<button type="button" class="btn" id="planBtn" title="Opens your lesson plan in a window of its own, on the left of the screen. Only you see it: don\'t share that window">Lesson plan</button>' : '') + '<span class="pg"><button type="button" class="btn" id="stBack" title="Previous stage"' + (idx ? '' : ' disabled') + '>\u2039</button><b class="cnt">' + (idx + 1) + ' / ' + UNIT.stages.length + '</b><button type="button" class="btn" id="stNext" title="Next stage"' + (idx < UNIT.stages.length - 1 ? '' : ' disabled') + '>\u203A</button></span>' +
+    tt.innerHTML = '<button type="button" class="btn" id="shareBtn" title="The student\'s link and its QR code, on a page without answers: safe to show on a shared screen">Student link</button>' + (UNIT.homework && !PANEL ? '<button type="button" class="btn" id="homeBtn" title="A link for homework: the student does the tasks alone, and the results come to you">Homework</button>' : '') + (PLAN && PLAN.page && !PANEL ? '<button type="button" class="btn" id="planBtn" title="Opens your lesson plan in a window of its own, on the left of the screen. Only you see it: don\'t share that window">Lesson plan</button>' : '') + '<span class="pg"><button type="button" class="btn" id="stBack" title="Previous stage"' + (idx ? '' : ' disabled') + '>\u2039</button><b class="cnt">' + (idx + 1) + ' / ' + UNIT.stages.length + '</b><button type="button" class="btn" id="stNext" title="Next stage"' + (idx < UNIT.stages.length - 1 ? '' : ' disabled') + '>\u203A</button></span>' +
       tools.replace('>Teacher notes<', '>Notes<') + '<label class="sw view"><input type="checkbox" id="viewAs"' + (viewAs ? ' checked' : '') + (cur === '*' ? ' disabled' : '') + '> Student view</label>' + topTools + '<button type="button" class="btn' + (pointOn ? ' co' : '') + '" id="ptBtn" title="' + (pointOn ? 'Pointer is on: click a sentence, a gap or a line and it lights up on the student\'s screen. Click it again to clear. Click this button to switch the pointer off.' : 'Switch on, then click a sentence, a gap or a line: it lights up on the student\'s screen') + '">Point</button>';
     $('.tnav').scrollTop = navTop;
-    $('#shareBtn').onclick = shareOpen;
+    $('#shareBtn').onclick = shareOpen; if ($('#homeBtn')) $('#homeBtn').onclick = homeOpen;
     if ($('#planBtn')) $('#planBtn').onclick = planOpen;
     if (PLAN) { $('#foldBtn').onclick = () => { foldOpen = !(foldOpen || DONE.has(viewId)); if (!foldOpen && DONE.has(viewId)) goTo(PLAN.steps.find(p => p.id).id); else paint(); }; $('#paceDemo').onclick = () => { paceDemo = Date.now(); pacePaint(); }; pacePaint(); planSay(); }
     $('#notesBtn').onclick = () => { notesOpen = !notesOpen; paint(); };
@@ -2196,6 +2273,7 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
     const up = net.up.filter(Boolean).length, el = $('#net'); if (!el) return;
     const other = ROLE === 'teacher' ? Date.now() - rAt < 9000 : Date.now() - gAt < 9000;
     el.className = 'net ' + (up ? (other ? 'good' : 'half') : 'bad');
+    if (HOME) { document.body.classList.remove('cut'); el.className = 'net good'; el.textContent = 'Homework'; el.title = 'Your answers are saved on this device'; return; }
     if (BOARD) { boardStatus(); el.textContent = !up && !other ? 'No connection' : other ? 'Ready' : 'Panel closed'; el.className = 'net ' + (other ? 'good' : 'half'); return; }
     el.textContent = ROLE === 'teacher' && up && many() && other ? roster().filter(onl).length + ' of ' + roster().length + ' connected' : !up ? 'No connection … trying again' : other ? (ROLE === 'teacher' ? 'Student connected' : 'Connected to your teacher') : (ROLE === 'teacher' ? 'Student not connected' : 'Teacher not connected');
     if (ROLE === 'teacher') document.body.classList.toggle('hasboard', boardOn());
