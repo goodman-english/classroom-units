@@ -760,3 +760,9 @@ body.student .jump{display:inline-flex!important;position:fixed;right:12px;botto
 .tcard p,.tnotes p,.tr p{white-space:pre-line}
 #audbar{position:fixed;left:0;right:0;bottom:0;z-index:25;background:#fff;border-top:3px solid var(--teal);display:flex;gap:6px 18px;align-items:center;justify-content:center;flex-wrap:wrap;padding:8px 14px;box-shadow:0 -6px 20px rgba(0,0,0,.12)}#audbar b{font:700 14px Montserrat,system-ui;color:var(--tealD)}#audbar audio{height:44px;flex:0 1 560px;min-width:280px;width:100%}.audm{font-size:15px;color:var(--muted)}
 body.hasaud{padding-bottom:110px}
+
+#share{position:fixed;inset:0;z-index:1000;background:var(--page);display:grid;place-items:center;overflow:auto;padding:16px;text-align:center}body.sharing{overflow:hidden}
+.shin{display:grid;justify-items:center;gap:10px;width:min(760px,100%)}.shin>img{height:54px}.shin h1{margin:0;font-size:36px}.shin p{margin:0;font-size:20px}.shin .shs{font-weight:700;color:var(--teal)}
+.qr{width:min(52vh,86vw);height:auto;aspect-ratio:1;border-radius:14px;border:1px solid var(--line)}
+.shl{display:flex;gap:10px;width:100%}.shl input{flex:1;min-width:0;font:15px/1.4 ui-monospace,Consolas,monospace;padding:10px 12px;border:2px solid var(--line);border-radius:var(--r);background:#fff;color:var(--ink)}.shl .btn{white-space:nowrap}
+#shareX{position:absolute;right:18px;top:16px}@media(max-width:600px){.shl{flex-direction:column}.shl .btn{justify-content:center}}

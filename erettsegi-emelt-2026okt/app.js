@@ -1604,6 +1604,20 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
     wake(); document.addEventListener('visibilitychange', wake); document.addEventListener('pointerdown', wake);
   })();
 
+  /* ---------- teacher: the student's link and its QR code. The page covers everything, so it can be open on a shared screen ---------- */
+  function shareOpen() {
+    if ($('#share')) return;
+    const url = new URL('index.html', location.href.split(/[?#]/)[0]).href + '#r=' + room + '&k=' + kRoom;      // never the teacher's key
+    const q = window.qrcode(0, 'M'); q.addData(url); q.make(); const n = q.getModuleCount(); let d = ''; for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (q.isDark(y, x)) d += 'M' + (x + 4) + ' ' + (y + 4) + 'h1v1h-1z';
+    const w = document.createElement('div'); w.id = 'share'; w.setAttribute('role', 'dialog'); w.setAttribute('aria-modal', 'true'); w.setAttribute('aria-label', 'Join the lesson');
+    w.innerHTML = '<button type="button" class="btn" id="shareX">\u2715 Close</button><div class="shin">' + (ICON ? '<img src="' + ICON + '" alt="">' : '') + '<h1>Join the lesson</h1><p class="shs">' + esc(UNIT.title) + '</p><svg class="qr" viewBox="0 0 ' + (n + 8) + ' ' + (n + 8) + '" shape-rendering="crispEdges" role="img" aria-label="QR code of the student\u2019s link"><path fill="#fff" d="M0 0h' + (n + 8) + 'v' + (n + 8) + 'H0z"/><path fill="#000" d="' + d + '"/></svg><p>Scan the code with your phone, or open the link.</p><div class="shl"><input readonly aria-label="The student\u2019s link"><button type="button" class="btn pri" id="shareCopy">Copy the link</button></div></div>';
+    document.body.appendChild(w); document.body.classList.add('sharing'); const inp = $('input', w), cp = $('#shareCopy', w), back = document.activeElement; inp.value = url; inp.onclick = () => inp.select();
+    const close = () => { w.remove(); document.body.classList.remove('sharing'); document.removeEventListener('keydown', key, true); const b = $('#shareBtn'); if (b) b.focus(); }, key = e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); } };
+    document.addEventListener('keydown', key, true); $('#shareX', w).onclick = close;
+    cp.onclick = async () => { let ok = false; try { await navigator.clipboard.writeText(url); ok = true; } catch (e) { inp.focus(); inp.select(); try { ok = document.execCommand('copy'); } catch (e2) { } } cp.textContent = ok ? '\u2713 Copied: paste it into the chat' : 'Press Ctrl+C to copy'; if (!ok) inp.select(); setTimeout(() => { cp.textContent = 'Copy the link'; }, 4000); };
+    cp.focus();
+  }
+
   /* ---------- teacher page ---------- */
   function paintTeacher() {
     const st = stageById(viewId), sSt = stageById(T.stage);
@@ -1641,8 +1655,9 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
         : stageHtml(st, 'teacher')) +
       '</main></div>';
     let tt = $('#topTools'); if (!tt) { tt = document.createElement('span'); tt.id = 'topTools'; tt.className = 'toptools'; $('.top').insertBefore(tt, $('.ctl')); }
-    tt.innerHTML = '<span class="pg"><button type="button" class="btn" id="stBack" title="Previous stage"' + (idx ? '' : ' disabled') + '>\u2039</button><b class="cnt">' + (idx + 1) + ' / ' + UNIT.stages.length + '</b><button type="button" class="btn" id="stNext" title="Next stage"' + (idx < UNIT.stages.length - 1 ? '' : ' disabled') + '>\u203A</button></span>' +
+    tt.innerHTML = '<button type="button" class="btn" id="shareBtn" title="The student\'s link and its QR code, on a page without answers: safe to show on a shared screen">Student link</button><span class="pg"><button type="button" class="btn" id="stBack" title="Previous stage"' + (idx ? '' : ' disabled') + '>\u2039</button><b class="cnt">' + (idx + 1) + ' / ' + UNIT.stages.length + '</b><button type="button" class="btn" id="stNext" title="Next stage"' + (idx < UNIT.stages.length - 1 ? '' : ' disabled') + '>\u203A</button></span>' +
       tools.replace('>Teacher notes<', '>Notes<') + '<label class="sw view"><input type="checkbox" id="viewAs"' + (viewAs ? ' checked' : '') + '> Student view</label>' + topTools + '<button type="button" class="btn' + (pointOn ? ' co' : '') + '" id="ptBtn" title="' + (pointOn ? 'Pointer is on: click a sentence, a gap or a line and it lights up on the student\'s screen. Click it again to clear. Click this button to switch the pointer off.' : 'Switch on, then click a sentence, a gap or a line: it lights up on the student\'s screen') + '">Point</button>';
+    $('#shareBtn').onclick = shareOpen;
     $('#notesBtn').onclick = () => { notesOpen = !notesOpen; paint(); };
     const nx = $('#notesX'); if (nx) nx.onclick = () => { notesOpen = false; paint(); };
     $('#stBack').onclick = () => { if (idx) goTo(UNIT.stages[idx - 1].id); };
