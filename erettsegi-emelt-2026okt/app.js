@@ -151,7 +151,8 @@
     const a = R.ans[st.id] || {}, out = { f: {}, got: 0, max: 0 }, each = st.marksEach || 1;
     const run = st.type === 'order' ? orderRun(st, a) : null;
     for (const [f, accepted] of Object.entries(st.keys || {})) {
-      const ok = run ? run.has(f) : accepted.map(norm).includes(norm(a[f]));
+      const said = st.type === 'two' ? norm(a[f + 'a']) + ' \u2026 ' + norm(a[f + 'b']) : a[f];      // two gaps, one mark: both words must be right
+      const ok = run ? run.has(f) : accepted.map(norm).includes(norm(said));
       let pts = ok ? each : 0;
       const adj = (T.adj[st.id] || {})[f]; if (adj !== undefined) pts = adj;
       out.f[f] = pts; out.got += pts; out.max += each;
@@ -159,7 +160,7 @@
     return out;
   }
   const marked = st => st.keys && st.type !== 'lead';
-  const OPEN = ['lead', 'claims', 'writing', 'goals', 'check', 'task'], EXAM = ['gaps', 'mcq', 'kwt', 'choice', 'order', 'focus', 'bank'];   // sent and changeable / marked against a key
+  const OPEN = ['lead', 'claims', 'writing', 'goals', 'check', 'task'], EXAM = ['gaps', 'mcq', 'kwt', 'choice', 'order', 'focus', 'bank', 'two', 'lines'];   // sent and changeable / marked against a key
   function teacherSnap() {
     const o = { type: 't', ver: VER, stage: T.stage, ended: T.ended, reopen: T.reopen, focus: T.focus, video: T.video, marks: {}, keys: {}, trOn: Object.keys(T.tr).filter(k => T.tr[k]), ww: null, wipe: T.wipe || 0, point: T.point || null, opts: T.opts || {} };
     for (const st of UNIT.stages) {
@@ -566,6 +567,8 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
       h += '<div class="duo bank"><p class="txt">' + textWithGaps(st.text, mode, n => '<span class="g"><b class="n">' + n + '</b><span class="bgap" data-bg="' + n + '"' + (mode === 'student' ? ' role="button" tabindex="0" aria-label="Gap ' + n + '"' : '') + '></span><span class="key" data-kb="' + n + '"></span></span>') + '</p><div class="blist"><p class="bhint">' + (mode === 'student' ? 'Tap a gap, then choose a letter.' : 'The letters') + '<button type="button" class="bclose" data-bclose aria-label="Close the list">\u2715</button></p>' +
         st.bank.map(([L, w]) => '<button type="button" class="opt" data-bl="' + L + '"' + (mode === 'student' ? '' : ' disabled') + '><i>' + L + '</i> <span>' + esc(w) + '</span></button>').join('') + '</div></div>';
     }
+    if (st.type === 'two') h += '<ol class="lines two">' + st.items.map(it => { let k = 0; return '<li class="' + (it.ex ? 'exline' : '') + '"><b class="n">' + it.id + '</b><span>' + esc(it.text).replace(/\{([^}]*)\}/g, (m, w) => w ? '<span class="exw">' + w + '</span>' : '<input data-f="' + it.id + 'ab'[k++] + '" class="mid" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"' + (mode !== 'student' ? ' readonly tabindex="-1"' : '') + '>') + (it.ex ? '' : ' <span class="key" data-k="' + it.id + '"></span>') + '</span></li>'; }).join('') + '</ol>';
+    if (st.type === 'lines') h += '<ol class="lines xw">' + st.items.map(it => '<li class="' + (it.ex ? 'exline' : '') + '"><b class="n">' + esc(it.id) + '</b><span>' + (it.ex ? esc(it.text) + (it.ans ? ' <span class="exw">' + esc(it.ans) + '</span>' : '') : it.words.map(([a, w, z]) => '<span class="nb">' + esc(a) + '<button type="button" class="wd" data-f="' + it.id + '" data-v="' + esc(w) + '">' + esc(w) + '</button>' + esc(z) + '</span>').join(' ') + ' <button type="button" class="wd okw" data-f="' + it.id + '" data-v="\u2713" aria-label="This line is correct">\u2713</button> <span class="key" data-k="' + it.id + '"></span>') + '</span></li>').join('') + '</ol>';
     if (st.type === 'mcq') {
       h += '<p class="txt">' + textWithGaps(st.text, mode, n => '<span class="g"><b class="n">' + n + '</b><span class="pick" data-show="' + n + '">&nbsp;</span>' + (n === '0' ? '' : '<span class="key" data-kw="' + n + '"></span>') + '</span>') + '</p>' + (mode === 'student' ? '<p class="pophint">Click a gap to see its four options.</p>' : '') + '<div class="opts' + (mode === 'student' ? ' pop' : '') + '">';
       for (const [n, opts] of Object.entries(st.options)) {
@@ -598,7 +601,7 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
     if (st.passage) h += '<div class="duo read"><div class="txt pass">' + esc(st.passage) + '</div><div class="rq">';
     if (st.type === 'choice' || st.type === 'focus') {
       h += '<ol class="qs">' + (st.example ? '<li class="exline"><p><b class="n">0</b> <span>' + esc(st.example.q) + '</span></p><p class="exa"><span class="exw">' + esc(st.example.a) + '</span></p></li>' : '') + st.items.map(it => '<li><p><b class="n">' + it.id + '</b> <span>' + esc(it.q) + '</span></p><div class="qopts' + (it.options.every(o => o.length < 22) ? ' short' : '') + '">' + it.options.map((o, i) =>
-        '<button type="button" class="opt" data-f="' + it.id + '" data-v="' + 'ABCD'[i] + '"' + dis + '><i>' + 'ABCD'[i] + '</i> <span>' + esc(o) + '</span></button>').join('') + '</div></li>').join('') + '</ol>';
+        '<button type="button" class="opt" data-f="' + it.id + '" data-v="' + 'ABCD'[i] + '"' + dis + '><i>' + (st.letters || 'ABCD')[i] + '</i> <span>' + esc(o) + '</span></button>').join('') + '</div></li>').join('') + '</ol>';
       if (st.type === 'focus') h += '<div data-rule></div>';
     }
     if (st.passage) h += '</div></div>' + (mode === 'student' ? '<button type="button" class="btn pri jump" data-jump>Text \u21C5 Statements</button>' : '');
@@ -633,17 +636,17 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
     if (!root) return;
     ans = ans || {};
     $$('input[data-f],textarea[data-f]', root).forEach(el => {
-      const f = el.dataset.f, v = ans[f] || '';
+      const f = el.dataset.f, v = ans[f] || '', mf = st.type === 'two' ? f.slice(0, -1) : f;
       if (!(mode === 'student' && document.activeElement === el) && el.value !== v) el.value = v;
       if (mode === 'student') el.readOnly = !!locked;
-      el.classList.toggle('ok', !!marks && marks.f[f] > 0); el.classList.toggle('no', !!marks && marks.f[f] === 0);
+      el.classList.toggle('ok', !!marks && marks.f[mf] > 0); el.classList.toggle('no', !!marks && marks.f[mf] === 0);
     });
     $$('button[data-f]', root).forEach(b => {
       const f = b.dataset.f; b.classList.toggle('sel', ans[f] === b.dataset.v);
       b.disabled = mode !== 'student' || !!locked;
       const isSel = ans[f] === b.dataset.v;
       b.classList.toggle('ok', !!marks && isSel && marks.f[f] > 0); b.classList.toggle('no', !!marks && isSel && marks.f[f] === 0);
-      b.classList.toggle('right', !!keys && keys[f] === b.dataset.v);
+      b.classList.toggle('right', !!keys && [].concat(keys[f])[0] === b.dataset.v);
     });
     $$('[data-show]', root).forEach(sp => { const b = $('button[data-f="' + sp.dataset.show + '"].sel', root); sp.textContent = b ? b.dataset.w : '\u00a0'; const mk = marks ? marks.f[sp.dataset.show] : undefined; sp.classList.toggle('ok', mk > 0); sp.classList.toggle('no', mk === 0); });
     if (st.type === 'bank') {
@@ -1775,6 +1778,7 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
   // letters and field codes mean nothing after the lesson: write what the student really chose
   function readable(st, a) {
     const o = {};
+    if (st.type === 'two') { for (const it of st.items) if (a[it.id + 'a'] || a[it.id + 'b']) o[it.id] = (a[it.id + 'a'] || '') + ' \u2026 ' + (a[it.id + 'b'] || ''); return o; }
     for (const [f, v] of Object.entries(a)) {
       if (st.items && (st.type === 'choice' || st.type === 'focus')) { const it = st.items.find(x => x.id === f); o[f] = v ? it.options['ABCD'.indexOf(v)] : ''; }
       else if (st.type === 'bank') { const b = st.bank.find(x => x[0] === v); if (v) o[f] = b ? b[0] + ') ' + b[1] : v; }
@@ -1891,7 +1895,18 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
     if (ROLE === 'teacher') { const c = $('#clock'); if (c) c.textContent = T.started ? mmss((Date.now() - T.started) / 1000) : '0:00'; }
   }
   setInterval(() => { paintStatus(); if (ROLE === 'teacher') fillAll(); else gmRefresh(); }, 1000);
-  function paint() { if (ROLE === 'teacher') paintTeacher(); else paintStudent(); paintStatus(); }
+  /* a recording for a listening task: locked like the texts, opened with the key in the link. The bar stands outside #app, so that it plays on when the page is drawn again */
+  const AUD = { id: '', url: {} };
+  async function audioFor(st) {
+    let bar = $('#audbar'); const want = st && st.audio ? st.id : ''; if (AUD.id === want && (!!bar === !!want)) return; AUD.id = want;
+    if (bar) { const old = $('audio', bar); if (old) old.pause(); bar.remove(); } document.body.classList.toggle('hasaud', !!want); if (!want) return;
+    bar = document.createElement('div'); bar.id = 'audbar'; bar.innerHTML = '<b>' + esc(st.audio.label) + '</b><span class="audm">' + (MIRROR ? 'The recording plays on the student\u2019s own page.' : 'Loading the recording \u2026') + '</span>'; document.body.appendChild(bar); if (MIRROR) return;
+    try {
+      if (!AUD.url[st.id]) { const r = await fetch(st.audio.file); if (!r.ok) throw 0; const raw = new Uint8Array(await r.arrayBuffer()); AUD.url[st.id] = URL.createObjectURL(new Blob([await crypto.subtle.decrypt({ name: 'AES-GCM', iv: raw.slice(0, 12) }, roomKey, raw.slice(12))], { type: 'audio/mpeg' })); }
+      if (AUD.id !== st.id) return; const a = document.createElement('audio'); a.controls = true; a.src = AUD.url[st.id]; $('.audm', bar).replaceWith(a);
+    } catch (e) { const m = $('.audm', bar); if (m) m.textContent = 'The recording could not be loaded. Reload the page to try again.'; AUD.id = ''; }
+  }
+  function paint() { if (ROLE === 'teacher') paintTeacher(); else paintStudent(); paintStatus(); audioFor(ROLE === 'teacher' ? finishing ? null : stageById(viewId) : S.joined ? stageById(G.stage) : null); }
 
   // a click on a moving picture makes it big; another click makes it small again
   document.addEventListener('click', e => { const f = e.target.closest && e.target.closest('figure.art'); if (f && !pointOn) f.classList.toggle('big'); });
