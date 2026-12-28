@@ -1,0 +1,14 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex, nofollow"><title>Lesson plan</title></head>
+<body><p style="font:18px system-ui;padding:20px">Loading …</p>
+<script src="data-plan.enc.js?v=20261228202025"></script>
+<script>(async () => {
+  const ub = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+  try {
+    const raw = ub(UNIT_ENC), key = await crypto.subtle.importKey('raw', ub(new URLSearchParams(location.hash.slice(1)).get('t') || ''), 'AES-GCM', false, ['decrypt']);
+    const html = JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: raw.slice(0, 12) }, key, raw.slice(12))));
+    if (document.readyState !== 'complete') await new Promise(r => addEventListener('load', r));      // while the page is still being read, open() would only add to it
+    document.open(); document.write(html); document.close();
+  } catch (e) { document.querySelector('p').textContent = 'This page opens with the “Lesson plan” button on the teacher page.'; }
+})();</script>
+</body></html>
