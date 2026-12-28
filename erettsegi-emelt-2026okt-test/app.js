@@ -95,7 +95,11 @@
   let R = RS[cur] || blank();                                    // the chosen student
   let G = { stage: null, ended: {}, reopen: {}, marks: {}, keys: {}, tr: {}, video: {}, focus: 0, at: 0 }; // student: last snapshot from the teacher
   let gAt = 0, rAt = 0;       // local arrival times
-  let viewId = T.stage || UNIT.stages[0].id;   // teacher: stage on the teacher's screen
+  // the lesson plan (teacher only): the steps of today's lesson with their planned minutes. Stages before the first of them are finished work
+  const PLAN = ROLE === 'teacher' && UNIT.plan || null, DONE = new Set();
+  if (PLAN) { let at = 0; for (const p of PLAN.steps) { p.a = at; at += p.min; p.b = at; if (p.id) p.nav = stageById(p.id).nav; } PLAN.total = at; const first = PLAN.steps.find(p => p.id).id; for (const s of UNIT.stages) { if (s.id === first) break; DONE.add(s.id); } }
+  const firstView = () => T.stage && stageById(T.stage) && !DONE.has(T.stage) ? T.stage : PLAN ? PLAN.steps.find(p => p.id).id : UNIT.stages[0].id;
+  let viewId = firstView();   // teacher: stage on the teacher's screen
   let viewAs = false;                           // teacher: "see it as the student does"
 
   /* ---------- teacher: several students ---------- */
@@ -180,7 +184,7 @@
   async function handIn(m) {
     if (!waiting) return; let d; try { d = await open(m.box, await impKey(kTeach)); } catch (e) { return; }
     if ((d.T.savedAt || 0) >= (T.savedAt || 0)) {
-      Object.keys(T).forEach(k => delete T[k]); Object.assign(T, d.T); RS = d.RS || {}; cur = T.cur || 'first'; tSetup(); use(cur); viewId = T.stage && stageById(T.stage) ? T.stage : UNIT.stages[0].id;
+      Object.keys(T).forEach(k => delete T[k]); Object.assign(T, d.T); RS = d.RS || {}; cur = T.cur || 'first'; tSetup(); use(cur); viewId = firstView();
       save('T', T); save('RS', RS);
     }
     clearTimeout(wT); waiting = false; push(0); paint();
@@ -244,7 +248,7 @@
   function showOn(o) { T.show = { id: T.stage, ...shown(), ...o }; T.show.id = T.stage; commit(); }
   function boardSnap() {      // nothing goes to the shared page that the teacher has not switched on for the present task
     const w = shown(), st = stageById(T.stage), r = w.sid && RS[w.sid], sn = teacherSnap(), out = !!(r && (r.sub[w.id] || T.ended[w.id]));
-    const t = { stage: T.stage, ended: {}, reopen: {}, marks: {}, keys: {}, rules: {}, gm: {}, ww: null, video: sn.video, point: sn.point, opts: sn.opts, wipe: sn.wipe, trOn: sn.trOn, focus: 0 };
+    const t = { stage: T.stage, closed: !!T.closed, ended: {}, reopen: {}, marks: {}, keys: {}, rules: {}, gm: {}, ww: null, video: sn.video, point: sn.point, opts: sn.opts, wipe: sn.wipe, trOn: sn.trOn, focus: 0 };
     if (w.key && st && st.keys) { t.keys[w.id] = {}; for (const [f, acc] of Object.entries(st.keys)) t.keys[w.id][f] = acc[0]; if (st.rule) t.rules[w.id] = st.rule; }
     if (r && out && st.keys) t.marks[w.id] = as(w.sid, () => mark(st));
     const tr = {}; if (st && T.tr[st.id] && st.transcriptPart) tr[st.id] = UNIT.transcripts[st.transcriptPart];
@@ -762,10 +766,16 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
     return '<div class="cvr">' + (cv.img ? '<div class="cvimg" style="background-image:url(\'' + esc(cv.img) + '\')"></div>' : '') + '<canvas class="cvfx" data-art="' + esc(ANIM[cv.fx] ? cv.fx : 'fxcover') + '" aria-hidden="true"></canvas>' +
       '<div class="cvtxt"><p class="cvk">' + (UNIT.sample ? 'Sample lesson \u00b7 ' : '') + esc(UNIT.level) + ' \u00b7 ' + UNIT.minutes + ' minutes</p><h1>' + esc(UNIT.title) + '</h1><p class="cvs">' + esc(UNIT.subtitle) + '</p>' + (extra || '') + '</div>' + (ICON ? '<img class="cvlogo" src="' + ICON + '" alt="">' : '') + '</div>';
   }
+  // a short start before the task: a picture and a few questions to talk about. Everyone sees it
+  function leadHtml(st) {
+    const l = st.lead; if (!l) return '';
+    return '<div class="leadin">' + (l.img ? '<figure><img src="' + esc(l.img) + '" alt="' + esc(l.alt || '') + '"><figcaption>' + esc(l.credit) + ' <a target="_blank" rel="noopener" href="' + esc(l.source) + '">' + esc(l.sourceName) + '</a>, ' + (l.licenceUrl ? '<a target="_blank" rel="noopener" href="' + esc(l.licenceUrl) + '">' + esc(l.licence) + '</a>' : esc(l.licence)) + '</figcaption></figure>' : '') +
+      '<div><h3>' + esc(l.title) + '</h3><ul>' + l.questions.map(q => '<li>' + esc(q) + '</li>').join('') + '</ul></div></div>';
+  }
   function stageHtml(st, mode) {
     if (st.type === 'cover') return '<section class="stage cover" data-stage="' + st.id + '">' + coverHtml(st) + '<div class="foot" data-foot hidden></div><div data-tr hidden></div></section>';
     return '<section class="stage" data-stage="' + st.id + '"><header class="sh"><div><p class="kick">' + esc(st.model || UNIT.title) + '</p><h2>' + esc(st.title) + '</h2><p class="instr">' + esc(st.instr || '') + '</p></div>' +
-      (st.art && ANIM[st.art] ? '<figure class="art"><canvas data-art="' + esc(st.art) + '" role="img" aria-label="' + esc(st.artCaption || '') + '"></canvas>' + (st.artCaption ? '<figcaption>' + esc(st.artCaption) + '</figcaption>' : '') + '</figure>' : '') + '</header><div class="body">' + bodyHtml(st, mode) + '</div><div class="foot" data-foot></div><div data-tr></div></section>';
+      (st.art && ANIM[st.art] ? '<figure class="art"><canvas data-art="' + esc(st.art) + '" role="img" aria-label="' + esc(st.artCaption || '') + '"></canvas>' + (st.artCaption ? '<figcaption>' + esc(st.artCaption) + '</figcaption>' : '') + '</figure>' : '') + '</header>' + leadHtml(st) + '<div class="body">' + bodyHtml(st, mode) + '</div><div class="foot" data-foot></div><div data-tr></div></section>';
   }
   // put the answers, the marks and (when allowed) the key into a built stage
   function fill(root, st, mode, ans, marks, keys, locked) {
@@ -876,7 +886,7 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
   function blockedCheck() { clearTimeout(blockT); blockT = setTimeout(() => { if ((G.video || {}).playing && ps() !== 1 && ps() !== 3) { blocked = true; push(); } else if (blocked) { blocked = false; push(); } }, 2500); }
   setInterval(() => videoTick(false), 300);
   function studentVideoLine() {
-    if (boardOn() || PANEL) return ''; if (!T.video.own) return 'Share this tab with sound in the call: the student watches your screen';
+    if (boardOn() || PANEL || !UNIT.video.id) return ''; if (!T.video.own) return 'Share this tab with sound in the call: the student watches your screen';
     if (!R.vid) return 'Student video: not loaded yet';
     if (R.vid.blocked) return 'Student video: waiting for the student to tap';
     return 'Student video: ' + ({ 1: 'playing', 2: 'paused', 3: 'loading', 0: 'ended', 5: 'ready', '-1': 'ready' }[R.vid.s] || 'ready') + ' · ' + mmss(R.vid.t);
@@ -1725,13 +1735,16 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
     return cv ? '<section class="stage cover">' + coverHtml(cv, x) + '</section>' : '<div class="gate"><h1>' + esc(UNIT.title) + '</h1>' + x + '</div>';
   }
   const boardWire = () => $$('[data-panel]').forEach(b => b.onclick = () => panelOpen(b.dataset.panel === 'win'));
-  let panelWin = null;
+  let panelWin = null, panelGone = false;
+  // Chrome allows one window on top. Meet opens its own when sharing starts, and ours is closed: the next click or key on this page brings it back (not when another device, such as the phone, leads the lesson).
+  if (BOARD) ['click', 'keydown'].forEach(n => document.addEventListener(n, e => { if (!panelGone || G.closed || Date.now() - gAt < 12000 || (e.target.closest && e.target.closest('[data-panel]')) || ['Escape', 'Control', 'Alt', 'Shift', 'Meta', 'Tab'].includes(e.key)) return; panelGone = false; panelOpen(false); }, true));
   async function panelOpen(ordinary) {
     if (!kTeach) return; if (panelWin && !panelWin.closed) { try { panelWin.focus(); } catch (e) { } if (Date.now() - gAt < 9000) return; }
-    ytLoad(); const url = new URL('teacher.html', location.href.split(/[?#]/)[0]).href + '?panel#r=' + room + '&k=' + kRoom + '&t=' + kTeach + '&panel=1', h = Math.max(520, Math.min(940, screen.availHeight - 80));
+    panelGone = false; ytLoad(); const url = new URL('teacher.html', location.href.split(/[?#]/)[0]).href + '?panel#r=' + room + '&k=' + kRoom + '&t=' + kTeach + '&panel=1', h = Math.max(520, Math.min(940, screen.availHeight - 80));
     if (!ordinary && window.documentPictureInPicture) try {      // a small window that stays on top of all others and is not part of the shared window
       const w = await window.documentPictureInPicture.requestWindow({ width: 480, height: h }); panelWin = w; w.document.title = 'Private panel'; w.document.body.style.cssText = 'margin:0;height:100vh;overflow:hidden;background:#FBF8F3';
-      const f = w.document.createElement('iframe'); f.src = url; f.title = 'Private panel'; f.allow = 'autoplay; clipboard-write'; f.style.cssText = 'border:0;width:100%;height:100%;display:block'; w.document.body.appendChild(f); return;
+      const f = w.document.createElement('iframe'); f.src = url; f.title = 'Private panel'; f.allow = 'autoplay; clipboard-write'; f.style.cssText = 'border:0;width:100%;height:100%;display:block'; w.document.body.appendChild(f);
+      w.addEventListener('pagehide', () => { if (panelWin !== w) return; panelWin = null; panelGone = true; gAt = Math.min(gAt, Date.now() - 12001); boardStatus(); }); return;
     } catch (e) { }
     panelWin = window.open(url, 'gcpanel' + room, 'popup,width=500,height=' + h);
   }
@@ -1805,16 +1818,50 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
     cp.focus();
   }
 
+  /* ---------- teacher: the lesson plan. The bar beside the stages moves with the clock at the planned pace. It never waits,
+     never adapts and never opens a stage. The plan itself opens in a window of its own ---------- */
+  let foldOpen = false, paceDemo = 0;
+  const hm = m => new Date(Date.parse(PLAN.start) + m * 6e4).toLocaleTimeString('en-GB', { timeZone: 'Europe/Budapest', hour: '2-digit', minute: '2-digit' });
+  function planOpen() {
+    const s = window.screen, w = window.open('plan.html#r=' + room + '&t=' + kTeach, 'lessonplan', 'popup=yes,left=' + (s.availLeft || 0) + ',top=' + (s.availTop || 0) + ',width=' + Math.round(s.availWidth / 3) + ',height=' + (s.availHeight - 40));
+    if (w) w.focus(); else $('#planBtn').textContent = 'Allow pop-ups, then click again';
+  }
+  function pacePaint() {
+    const nav = $('.tnav.paced'); if (!nav) return;
+    let min = (Date.now() - Date.parse(PLAN.start)) / 6e4;
+    if (paceDemo) { const d = (Date.now() - paceDemo) / 4e4 * PLAN.total; if (d >= PLAN.total || min > -1) paceDemo = 0; else min = d; }
+    const i = min < 0 ? -1 : PLAN.steps.findIndex(p => min < p.b), on = i >= 0, p = PLAN.steps[i], rows = $$('[data-pace]', nav), mark = $('#paceMark');
+    rows.forEach((r, k) => { const q = PLAN.steps[k]; r.classList.toggle('pnow', k === i); $('.pf', r).style.height = Math.max(0, Math.min(1, (min - q.a) / q.min)) * 100 + '%'; });
+    mark.hidden = !on; if (on) mark.style.top = rows[i].offsetTop + rows[i].offsetHeight * (min - p.a) / p.min + 'px';
+    const line = on ? (paceDemo ? 'Preview ' : 'Plan ') + hm(min) + ': ' + Math.ceil(p.b - min) + ' min left here' : min < 0 ? 'The bar starts at ' + hm(0) + ', ' + new Date(PLAN.start).toLocaleDateString('en-GB', { timeZone: 'Europe/Budapest', day: 'numeric', month: 'short' }) : 'The planned time is over';
+    const l = $('#paceLine'); if (l.textContent !== line) l.textContent = line;
+    $('#paceDemo').hidden = !!paceDemo || min > -10;
+  }
+  if (PLAN) setInterval(pacePaint, 250);
+  // the plan's own window is told which stage is open here, so it shows the notes for that one. Same browser only; nothing goes online
+  const planCh = PLAN && PLAN.page && !PANEL && window.BroadcastChannel ? new BroadcastChannel('gcu-plan:' + room) : null;
+  const planSay = () => { if (planCh) planCh.postMessage({ stage: finishing ? 'finish' : viewId }); };
+  if (planCh) { planCh.onmessage = e => { if (e.data.hello) planSay(); }; window.addEventListener('pagehide', () => planCh.postMessage({ bye: 1 })); }
+
   /* ---------- teacher page ---------- */
   function paintTeacher() {
     const st = stageById(viewId), sSt = stageById(T.stage);
-    let nav = '';
+    let nav = '', folded = '';
     let clock = 0;
+    const rail = '<i class="pr"><i class="pf"></i></i>', step = p => '<div class="nv pstep" data-pace>' + rail + '<span class="t">' + hm(p.a) + '</span><span class="nm">' + esc(p.nav) + '</span></div>';
+    let pk = 0;      // the steps of the plan come in its own order; steps that aren't stages (settling in, wrapping up) get a row too
     for (const s of UNIT.stages) {
+      const planned = PLAN && PLAN.steps.some(p => p.id === s.id); if (planned) for (; PLAN.steps[pk].id !== s.id; pk++) nav += step(PLAN.steps[pk]);
       const all = cur === '*', sent = all ? roster().filter(k => RS[k].sub[s.id]).length : 0, m = !all && marked(s) && (R.sub[s.id] || T.ended[s.id]) ? mark(s) : null;
-      nav += '<button type="button" class="nv' + (s.id === viewId ? ' cur' : '') + '" data-go="' + s.id + '"><span class="t">' + clock + '′</span><span class="nm">' + esc(s.nav) + (s.flexible ? ' <i>flexible</i>' : '') + '</span>' +
+      const row = '<button type="button" class="nv' + (s.id === viewId ? ' cur' : '') + '" data-go="' + s.id + '"' + (planned ? ' data-pace>' + rail + '<span class="t">' + hm(PLAN.steps[pk++].a) + '</span>' : PLAN ? '>' : '><span class="t">' + clock + '′</span>') + '<span class="nm">' + esc(s.nav) + (s.flexible ? ' <i>flexible</i>' : '') + '</span>' +
         (s.id === T.stage ? '<span class="here" title="The ' + (many() ? 'students are' : 'student is') + ' on this stage">' + (many() ? 'students' : 'student') + '</span>' : '') + (T.ended[s.id] ? '<span class="tag end">ended</span>' : R.sub[s.id] ? '<span class="tag">submitted</span>' : '') + (sent ? '<span class="tag">' + sent + ' of ' + roster().length + ' sent</span>' : '') + (m ? '<span class="sc">' + m.got + '/' + m.max + '</span>' : '') + (isGame(s) && s.game ? '<span class="sc" data-gsc="' + s.id + '"></span>' : '') + '</button>';
+      if (DONE.has(s.id)) folded += row; else nav += row;
       clock += s.min;
+    }
+    if (PLAN) {      // finished stages wait in one card, so the list starts with today's first task
+      for (; pk < PLAN.steps.length; pk++) nav += step(PLAN.steps[pk]);
+      const old = UNIT.stages.filter(s => DONE.has(s.id) && s.type !== 'cover'), sent = old.filter(s => T.ended[s.id] || roster().some(k => RS[k].sub[s.id])).length, open = foldOpen || DONE.has(viewId);
+      nav = '<button type="button" class="nv fold" id="foldBtn" aria-expanded="' + open + '"><span class="nm">' + (open ? '\u25be' : '\u25b8') + ' Submitted</span>' + (sent ? '<span class="tag">' + sent + ' of ' + old.length + '</span>' : '<span class="tag">' + old.length + ' tasks</span>') + '</button>' + (open ? '<div class="folded">' + folded + '</div>' : '') + nav + '<i id="paceMark" hidden></i>';
     }
     const hasFields = [...OPEN, ...EXAM].includes(st.type);
     const idx = UNIT.stages.indexOf(st);
@@ -1832,7 +1879,7 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
     }
     const vt = $('.vtools', dock); if (vt) { vt.innerHTML = viewAs ? '' : vTools; vt.hidden = !vTools || viewAs; }
     const online = Date.now() - rAt < 9000;
-    app.innerHTML = '<div class="tgrid"><aside class="tnav"><div class="navh">Stages <span>' + UNIT.stages.reduce((a, s) => a + s.min, 0) + ' min</span></div>' + nav +
+    app.innerHTML = '<div class="tgrid"><aside class="tnav' + (PLAN ? ' paced' : '') + '"><div class="navh">Stages <span>' + (PLAN ? PLAN.total : UNIT.stages.reduce((a, s) => a + s.min, 0)) + ' min</span></div>' + (PLAN ? '<p id="paceLine"></p>' : '') + nav + (PLAN ? '<button type="button" class="btn ghost" id="paceDemo" hidden>Show me how the bar moves (40 seconds)</button>' : '') +
       '<div class="navf"><button type="button" class="btn" id="startClock">' + (T.started ? 'Restart the clock' : 'Start the clock') + '</button><button type="button" class="btn pri" id="finish">Finish lesson</button><button type="button" class="btn ghost" id="wipe" title="Clears the stages, the marks and the answers on this computer">Clear all answers</button></div></aside>' +
       (notesOpen ? '<aside class="tnotes" id="tnotes"><div class="nh"><b>Teacher notes</b><span>Visible only to you</span><button type="button" id="notesX" title="Close the notes">\u2715</button></div><p>' + esc(st.notes || '') + '</p>' + (isGame(st) ? '<table class="pairs">' + st.pairs.map(p => '<tr><td><b>' + esc(p[0]) + '</b></td><td>' + esc(p[1]) + (p[2] ? '<br><i lang="hu">' + esc(p[2]) + '</i>' : '') + '</td></tr>').join('') + '</table>' : '') + '</aside>' : '') +
       '<main class="tmain">' +
@@ -1842,9 +1889,11 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
         : stageHtml(st, 'teacher')) +
       '</main></div>';
     let tt = $('#topTools'); if (!tt) { tt = document.createElement('span'); tt.id = 'topTools'; tt.className = 'toptools'; $('.top').insertBefore(tt, $('.ctl')); }
-    tt.innerHTML = '<button type="button" class="btn" id="shareBtn" title="The student\'s link and its QR code, on a page without answers: safe to show on a shared screen">Student link</button><span class="pg"><button type="button" class="btn" id="stBack" title="Previous stage"' + (idx ? '' : ' disabled') + '>\u2039</button><b class="cnt">' + (idx + 1) + ' / ' + UNIT.stages.length + '</b><button type="button" class="btn" id="stNext" title="Next stage"' + (idx < UNIT.stages.length - 1 ? '' : ' disabled') + '>\u203A</button></span>' +
+    tt.innerHTML = '<button type="button" class="btn" id="shareBtn" title="The student\'s link and its QR code, on a page without answers: safe to show on a shared screen">Student link</button>' + (PLAN && PLAN.page && !PANEL ? '<button type="button" class="btn" id="planBtn" title="Opens your lesson plan in a window of its own, on the left of the screen. Only you see it: don\'t share that window">Lesson plan</button>' : '') + '<span class="pg"><button type="button" class="btn" id="stBack" title="Previous stage"' + (idx ? '' : ' disabled') + '>\u2039</button><b class="cnt">' + (idx + 1) + ' / ' + UNIT.stages.length + '</b><button type="button" class="btn" id="stNext" title="Next stage"' + (idx < UNIT.stages.length - 1 ? '' : ' disabled') + '>\u203A</button></span>' +
       tools.replace('>Teacher notes<', '>Notes<') + '<label class="sw view"><input type="checkbox" id="viewAs"' + (viewAs ? ' checked' : '') + (cur === '*' ? ' disabled' : '') + '> Student view</label>' + topTools + '<button type="button" class="btn' + (pointOn ? ' co' : '') + '" id="ptBtn" title="' + (pointOn ? 'Pointer is on: click a sentence, a gap or a line and it lights up on the student\'s screen. Click it again to clear. Click this button to switch the pointer off.' : 'Switch on, then click a sentence, a gap or a line: it lights up on the student\'s screen') + '">Point</button>';
     $('#shareBtn').onclick = shareOpen;
+    if ($('#planBtn')) $('#planBtn').onclick = planOpen;
+    if (PLAN) { $('#foldBtn').onclick = () => { foldOpen = !(foldOpen || DONE.has(viewId)); if (!foldOpen && DONE.has(viewId)) goTo(PLAN.steps.find(p => p.id).id); else paint(); }; $('#paceDemo').onclick = () => { paceDemo = Date.now(); pacePaint(); }; pacePaint(); planSay(); }
     $('#notesBtn').onclick = () => { notesOpen = !notesOpen; paint(); };
     const nx = $('#notesX'); if (nx) nx.onclick = () => { notesOpen = false; paint(); };
     $('#stBack').onclick = () => { if (idx) goTo(UNIT.stages[idx - 1].id); };
