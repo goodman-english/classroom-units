@@ -211,6 +211,11 @@
   function push(soon) { clearTimeout(pushTimer); pushTimer = setTimeout(() => { if (BOARD) return void sendMsg({ type: 'c' }); if (ROLE === 'student') return void sendMsg(studentSnap()); cdSeal().then(() => { sendMsg(teacherSnap()); if (boardOn(40000)) sendMsg(boardSnap(), TP('b')); }); }, soon === undefined ? 50 : soon); }
   steady(() => { relink(12000); push(0); }, 3500);   // heartbeat: also repairs anything that was lost
   document.addEventListener('visibilitychange', () => { if (ROLE === 'student' && !BOARD && document.visibilityState === 'hidden') sendMsg(studentSnap()); });
+  // the same student page open in two tabs of one browser is one student: the tabs share their answers, or a forgotten old tab would keep sending its own, older ones over the new ones
+  if (ROLE === 'student' && !BOARD && !MIRROR) window.addEventListener('storage', e => {
+    if (e.key !== LS + ':S' || !e.newValue) return; let d; try { d = JSON.parse(e.newValue); } catch (x) { return; } if (!d || !d.ans || d.sid !== S.sid) return;
+    const before = sig(); Object.keys(S).forEach(k => delete S[k]); Object.assign(S, d); if (before !== sig()) paint(); else fillAll(); push(0);
+  });
 
   /* ---------- marking (teacher only: the student page has no key) ---------- */
   const norm = s => String(s || '').toLowerCase().replace(/[’‘]/g, "'").replace(/[.,;:!?]+$/g, '').replace(/\s+/g, ' ').trim();
@@ -2399,6 +2404,7 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
     return statusOf(last) === 'started' ? 'in the middle of “' + last.nav + '”' : 'after “' + last.nav + '”';
   }
   const localDay = () => dayOf(Date.now());
+  const lessonDay = () => T.started && T.day ? T.day : localDay();      // a lesson that runs past midnight belongs to the day it began
   const dayOf = t => { const d = new Date(t); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
   const whoWas = () => roster().filter(k => T.names[k] || RS[k].name).map(nameOf).join(', ');
   function finishHtml() {
@@ -2409,7 +2415,7 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
     const inp = (k, l, v, ph) => '<label>' + l + '<input data-rec="' + k + '" value="' + esc(rec[k] !== undefined ? rec[k] : v) + '" placeholder="' + esc(ph || '') + '"' + (k === 'date' ? ' type="date"' : '') + '></label>';
     return '<section class="stage finish"><header class="sh"><div><h2>Finish lesson</h2><p class="instr">' + (left.length ? 'These stages were not finished. ' + ({ essential: 'The course plan saves the main speaking task for the next lesson, or sets it as homework. The other stages are left out.', writeoff: 'The course plan leaves them out.' }[UNIT.when_short] || 'They are carried over to the next lesson unless you tap Skip.') : 'Every stage was finished.' + (UNIT.when_short && UNIT.when_short !== 'carry' ? '' : ' Nothing is carried over.')) + '</p></div></header>' +
       '<ul class="flist">' + left.map(row).join('') + '</ul>' + (done.length ? '<details class="fdone" open><summary>Finished today (' + done.length + ')</summary><ul class="flist">' + done.map(row).join('') + '</ul></details>' : '') + (old.length ? '<p class="fold1">Finished in earlier lessons, so not in today\u2019s record: ' + old.map(s => NUM[s.id] + '. ' + esc(s.nav)).join('; ') + '</p>' : '') +
-      '<h3>For the record</h3><div class="frec">' + inp('date', 'Date', localDay()) + inp('course', 'Course', UNIT.record || '', 'course name or code') + inp('stop', 'Where you stopped', '', stopText()) + '</div>' +
+      '<h3>For the record</h3><div class="frec">' + inp('date', 'Date', lessonDay()) + inp('course', 'Course', UNIT.record || '', 'course name or code') + inp('stop', 'Where you stopped', '', stopText()) + '</div>' +
       '<p class="fnote">The lesson number comes from the course records, and attendance from your raw notes. Press \u201cSave lesson record\u201d, then type #done in your raw notes.</p>' + (dirCan ? '<p class="fnote" id="dirLine"></p>' : '') +
       '<div class="foot"><button type="button" class="btn pri big" id="saveRes">Save lesson record</button><button type="button" class="btn" id="finBack">Back to lesson</button><span id="fmsg" role="status"></span></div></section>';
   }
@@ -2439,7 +2445,7 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
   function buildRecord1() {
     const rec = T.rec || {}, gs = goalsStage(), ck = UNIT.stages.find(x => x.type === 'check'), rate = (st, g) => +((R.ans[(st || {}).id] || {})[g] || 0) || null;
     const seen = lessonStages().filter(s => recStatus(s) === 'done' || recStatus(s) === 'started'), course = rec.course !== undefined ? rec.course : UNIT.record || '';
-    const out = { id: UNIT.id, unit: UNIT.title, record: UNIT.record || '', savedAt: new Date().toISOString(), final: true, course: UNIT.code && course === UNIT.record ? UNIT.code : course, courseName: course, date: rec.date || localDay(), lessons: '', students: [], stop: rec.stop || stopText(),
+    const out = { id: UNIT.id, unit: UNIT.title, record: UNIT.record || '', savedAt: new Date().toISOString(), final: true, course: UNIT.code && course === UNIT.record ? UNIT.code : course, courseName: course, date: rec.date || lessonDay(), lessons: '', students: [], stop: rec.stop || stopText(),
       sample: !!UNIT.sample, level: UNIT.level, minutesPlanned: UNIT.minutes, homework: ck && seen.includes(ck) ? ck.homework || '' : '', goals: (UNIT.goals || []).map(g => ({ id: g.id, goal: g.text, cefr: g.cefr || '', before: rate(gs, g.id), after: rate(ck, g.id), teacher: ck && T.crit[ck.id] && T.crit[ck.id][g.id] !== undefined ? CAN[T.crit[ck.id][g.id]] : '' })), leftOut: UNIT.leftOut || [], wordwallScore: T.wwScore || '', stages: [] };
     const lines = ['# ' + UNIT.title + ' – lesson record' + (UNIT.sample ? ' (sample lesson)' : ''), '', 'Course: ' + (course || '(not filled in)') + (out.course !== course ? ' (' + out.course + ')' : '') + ' · Date: ' + out.date, 'Stopped: ' + out.stop, ''];
     const list = (h, v) => { const x = lessonStages().filter(s => v.includes(recStatus(s))); if (x.length) lines.push(h + ': ' + x.map(s => s.nav).join('; ')); };
@@ -2549,7 +2555,7 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
       if ((await dirH.queryPermission({ mode: 'readwrite' })) !== 'granted') { auto.st = 'ask'; return; }
       if (['folder', 'ask'].includes(auto.st)) auto.st = '';
       if (passive || waiting) return;
-      if (!T.started || T.day !== localDay() || !recWork()) { if (auto.st !== 'err') auto.st = ''; return; }
+      if (!T.started || !recWork()) { if (auto.st !== 'err') auto.st = ''; return; }
       const r = recText(!!T.closed), sig = recSig(r.out); if (sig === auto.sig && auto.st === 'ok') return;
       const d = await dirIn(dirH); if (await fuller(d, r.name, r.out)) { auto.st = 'less'; return; }
       if (auto.off) return; await dirPut(d, r.name, r.text); if (auto.off) return; auto.sig = sig; auto.at = Date.now(); auto.st = 'ok'; T.recAt = r.out.savedAt; save('T', T);
@@ -2560,9 +2566,11 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
   function autoPaint() {      // the sign beside the clock: green only when the record really is in the folder
     const net = $('#net'); if (!net || ROLE !== 'teacher') return; let b = $('#recSign');
     if (!b) { b = document.createElement('button'); b.type = 'button'; b.id = 'recSign'; ($('#clock') || net).before(b); b.onclick = autoFix; }
-    const st = passive ? '' : autoSt(), done = T.closed && st === 'ok';
+    let st = passive ? '' : autoSt(); const work = !st && !passive && T.started && recWork(); auto.wait = work ? auto.wait || Date.now() : 0;
+    if (work && Date.now() - auto.wait > 30000) st = 'err';      // there are answers and still no file: never stay silent, whatever the reason is
+    const done = T.closed && st === 'ok';
     const [cls, tx, tip] = passive ? ['', '', ''] : {
-      '': ['idle', 'Record saves by itself', 'It starts with the first answer. Folder: ' + (dirH ? dirName() : '')],
+      '': ['idle', 'Record: waiting for answers', 'The page saves the record by itself from the first answer on. Folder: ' + (dirH ? dirName() : '')],
       ok: ['good', (done ? 'Lesson record saved ' : 'Record saved ') + clock5(auto.at), 'In ' + (dirH ? dirName() : '') + (done ? '' : '. The page saves it again whenever something changes')],
       folder: ['warn', PANEL ? 'Record not saved: choose the folder on the teacher page' : 'Record not saved: choose folder', 'The page can\u2019t save the lesson record by itself until you choose the folder'],
       ask: ['warn', PANEL ? 'Record not saved: allow it on the teacher page' : 'Record not saved: click to allow', 'Chrome asks for the folder again. Click, then choose Allow'],
