@@ -103,6 +103,9 @@
   // the lesson plan (teacher only): the steps of today's lesson with their planned minutes. Stages before the first of them are finished work
   const PLAN = ROLE === 'teacher' && UNIT.plan || null, DONE = new Set();
   if (PLAN) { let at = 0; for (const p of PLAN.steps) { p.a = at; at += p.min; p.b = at; if (p.id) p.nav = stageById(p.id).nav; } PLAN.total = at; const first = PLAN.steps.find(p => p.id).id; for (const s of UNIT.stages) { if (s.id === first) break; DONE.add(s.id); } }
+  // the steps the red line moves through: the lesson plan's, or simply the tasks with their planned minutes
+  const STEPS = ROLE !== 'teacher' ? [] : PLAN ? PLAN.steps : UNIT.stages.filter(s => s.type !== 'cover').map(s => ({ id: s.id, nav: s.nav, min: s.min || 5 }));
+  if (!PLAN) { let at = 0; for (const p of STEPS) { p.a = at; at += p.min; p.b = at; } }
   const firstView = () => T.stage && stageById(T.stage) && !DONE.has(T.stage) ? T.stage : PLAN ? PLAN.steps.find(p => p.id).id : UNIT.stages[0].id;
   let viewId = firstView();   // teacher: stage on the teacher's screen
   let viewAs = false;                           // teacher: "see it as the student does"
@@ -110,7 +113,9 @@
   /* ---------- teacher: several students ---------- */
   const roster = () => Object.keys(RS).filter(k => !T.gone[k] && (RS[k].joined || Object.keys(RS[k].ans || {}).length)).sort((x, y) => (T.order.indexOf(x) + 1 || 999) - (T.order.indexOf(y) + 1 || 999));
   const onl = k => Date.now() - (AT[k] || 0) < 9000;
-  const nameOf = k => T.names[k] || (RS[k] || {}).name || (roster().length > 1 ? 'Student ' + (roster().indexOf(k) + 1) : 'Student');
+  const nameOf = k => T.names[k] || (RS[k] || {}).name || (roster().length > 1 ? 'Student ' + ((T.nums || {})[k] || roster().indexOf(k) + 1) : 'Student');
+  // a student without a name keeps the same number, also after "Clear all answers" or when somebody else is taken off the list
+  function numFor(sid) { const N = T.nums = T.nums || {}, used = Object.keys(RS).filter(k => k !== sid && !T.gone[k]).map(k => N[k]); if (N[sid] && !used.includes(N[sid])) return; let n = 1; while (used.includes(n)) n++; N[sid] = n; }
   const many = () => cur === '*' || roster().length > 1;
   const allR = () => { const L = roster(); return { ...blank(), joined: true, ver: VER, view: T.stage, at: Math.max(0, ...L.map(k => RS[k].at || 0)) }; };
   function use(sid) { cur = sid; if (sid === '*') { R = allR(); rAt = Math.max(0, ...roster().map(k => AT[k] || 0)); T.P['*'] = P0(); } else { R = RS[sid] || blank(); rAt = AT[sid] || 0; } }
@@ -203,7 +208,7 @@
     if (near && (BOARD || t === TP('b'))) near.postMessage({ t, body });
   }
   let pushTimer = 0;
-  function push(soon) { clearTimeout(pushTimer); pushTimer = setTimeout(() => { if (BOARD) return void sendMsg({ type: 'c' }); if (ROLE === 'student') return void sendMsg(studentSnap()); sendMsg(teacherSnap()); if (boardOn(40000)) sendMsg(boardSnap(), TP('b')); }, soon === undefined ? 50 : soon); }
+  function push(soon) { clearTimeout(pushTimer); pushTimer = setTimeout(() => { if (BOARD) return void sendMsg({ type: 'c' }); if (ROLE === 'student') return void sendMsg(studentSnap()); cdSeal().then(() => { sendMsg(teacherSnap()); if (boardOn(40000)) sendMsg(boardSnap(), TP('b')); }); }, soon === undefined ? 50 : soon); }
   steady(() => { relink(12000); push(0); }, 3500);   // heartbeat: also repairs anything that was lost
   document.addEventListener('visibilitychange', () => { if (ROLE === 'student' && !BOARD && document.visibilityState === 'hidden') sendMsg(studentSnap()); });
 
@@ -243,11 +248,12 @@
       const q = o.per[k] = { marks: {}, gm: {} };
       for (const st of UNIT.stages) { if (marked(st) && (R.sub[st.id] || T.ended[st.id])) q.marks[st.id] = mark(st); if (isGame(st) && (R.gm || {})[st.id]) q.gm[st.id] = gmVerdict(st, R.gm[st.id]); }
     });
+    for (const [k, box] of cdBoxes()) (o.per[k] = o.per[k] || { marks: {}, gm: {} }).cd = box;
     const g = (UNIT.wordwall.games || [])[T.ww]; if (g && wwOn) o.ww = { url: g.url, embed: g.embed !== false };
     return o;
   }
   // what one student's page takes from the common message
-  const mine = (m, sid) => { const q = (m.per || {})[sid]; if (m.per) { m.marks = q ? q.marks : {}; m.gm = { ...m.gm, ...(q ? q.gm : {}) }; delete m.per; } return m; };
+  const mine = (m, sid) => { const q = (m.per || {})[sid]; if (m.per) { m.cd = q && q.cd || null; m.marks = q ? q.marks : {}; m.gm = { ...m.gm, ...(q ? q.gm : {}) }; delete m.per; } return m; };
   /* ---------- teacher: the page to share ---------- */
   let boardAt = 0, cmdAt = 0;
   const boardOn = ms => Date.now() - boardAt < (ms || 9000);
@@ -259,6 +265,7 @@
     if (w.key && st && st.keys) { t.keys[w.id] = {}; for (const [f, acc] of Object.entries(st.keys)) t.keys[w.id][f] = acc[0]; if (st.rule) t.rules[w.id] = st.rule; }
     if (r && out && st.keys) t.marks[w.id] = as(w.sid, () => mark(st));
     const tr = {}; if (st && T.tr[st.id] && st.transcriptPart) tr[st.id] = UNIT.transcripts[st.transcriptPart];
+    if (st && st.type === 'cards') t.cdb = cdBoard(st);
     return { type: 'b', t, tr, s: r ? { ans: { [w.id]: r.ans[w.id] || {} }, sub: out ? { [w.id]: true } : {} } : null, key: !!w.key };
   }
   function boardGo(d) {      // the arrows on the shared page: teacher and students move together
@@ -285,6 +292,7 @@
   });
   const stateOf = k => { const r = RS[k]; return !onl(k) ? 'not connected' : r.hid ? 'away' : !T.stage || r.view === T.stage ? '' : 'on another task'; };
   function groupHtml(st) {
+    if (st.type === 'cards') return '';      // the cards show who has which role and how far everybody is
     const L = roster(); if (!L.length) return '';
     const head = k => { const m = kindOf(st) ? as(k, () => mark(st)) : null, w = stateOf(k), sent = RS[k].sub[st.id]; const mm = chkLive ? m : null; return '<button type="button" class="gname" data-stu="' + esc(k) + '" title="See this student\u2019s page"><i class="dot' + (onl(k) ? ' on' : '') + '"></i>' + esc(nameOf(k)) + '</button><small>' + (mm ? mm.got + '/' + mm.max : '') + (sent ? ' <b class="gsent">sent</b>' : '') + (w ? ' <em>' + w + '</em>' : '') + '</small>'; };
     if (kindOf(st)) {
@@ -298,7 +306,7 @@
         }
         const c = v ? hue(x === undefined ? undefined : x > 0) : ''; return c + '">' + esc(say(f, v || '')) + (c === 'no' ? accHtml(st, f, v) : '');
       };
-      return '<table class="gtab' + (L.length > 4 ? ' lots' : '') + '"><thead><tr><th></th><th>Key</th>' + L.map(k => '<th>' + head(k) + '</th>').join('') + '</tr></thead><tbody>' + Object.entries(st.keys).map(([f, acc]) => '<tr><td class="n1">' + esc((st.items || []).find(x => x.id === f && st.type === 'order') ? st.items.find(x => x.id === f).text : f) + '</td><td class="gkey">' + (T.ended[st.id] || SH.s.has(f) ? esc(say(f, acc[0])) : '<button type="button" class="gshow" data-gkey="' + esc(f) + '">Show</button>') + '</td>' +
+      return '<table class="gtab' + (L.length > 4 ? ' lots' : '') + '"><thead><tr><th></th><th>Key</th>' + L.map(k => '<th>' + head(k) + '</th>').join('') + '</tr></thead><tbody>' + Object.entries(st.keys).map(([f, acc]) => '<tr data-row="' + esc(f) + '"><td class="n1">' + esc((st.items || []).find(x => x.id === f && st.type === 'order') ? st.items.find(x => x.id === f).text : f) + '</td><td class="gkey">' + (T.ended[st.id] || SH.s.has(f) ? esc(say(f, acc[0])) : '<button type="button" class="gshow" data-gkey="' + esc(f) + '">Show</button>') + '</td>' +
         L.map((k, i) => '<td class="' + cell(k, i, f, acc) + '</td>').join('') + '</tr>').join('') + '</tbody></table>';
     }
     return '<ul class="glist">' + L.map(k => {
@@ -312,9 +320,10 @@
   function barHtml() {      // the students, and what is on the shared page
     const L = roster(), st = stageById(T.stage), w = shown(), on = boardOn(); let h = '';
     if (L.length > 1) h += '<div class="stus" role="group" aria-label="Students"><button type="button" class="chip' + (cur === '*' ? ' on' : '') + '" data-stu="*">Everyone</button>' + L.map(k => '<button type="button" class="chip' + (cur === k ? ' on' : '') + '" data-stu="' + esc(k) + '"><i class="dot' + (onl(k) ? ' on' : '') + '"></i>' + esc(nameOf(k)) + (st && RS[k].sub[st.id] ? ' \u2713' : '') + '</button>').join('') + (cur !== '*' && !onl(cur) ? '<button type="button" class="chip out" id="stuOut" title="Takes this student off the list. If the page is opened again, the student comes back.">Remove ' + esc(nameOf(cur)) + '</button>' : '') + (cur !== '*' && !RS[cur].name ? '<input id="stuName" maxlength="24" placeholder="Name this student" value="' + esc(T.names[cur] || '') + '">' : '') + '</div>';
+    if (L.length === 1 && !PANEL) h += '<p class="stu1">When a second student joins, a table with everybody\u2019s answers appears here.</p>';
     if (on || PANEL) {
       const play = st && isGame(st), vid = st && st.type === 'video', can = on && st && hasAns(st) && !play;
-      h += '<div class="brd' + (w.sid || w.key ? ' live' : '') + '"><b>Shared page:</b> ' + (!on ? '<span class="off">not open</span>' : '<span>' + (!st ? 'cover' : play ? 'a short message (the game is on the students\u2019 own pages)' : vid ? 'the video, with sound' : w.sid || w.key ? 'shows ' + [w.sid ? esc(nameOf(w.sid)) + '\u2019s work' : '', w.key ? 'the answers' : ''].filter(Boolean).join(' and ') : 'only the task') + '</span>') +
+      h += '<div class="brd' + (w.sid || w.key ? ' live' : '') + '"><b>Shared page:</b> ' + (!on ? '<span class="off">not open</span>' : '<span>' + (!st ? 'cover' : play ? 'a short message (the game is on the students\u2019 own pages)' : vid ? 'the video, with sound' : st.type === 'cards' ? (cdOf(st).reveal ? 'the revealed cards' : 'the title and the time, no card') : w.sid || w.key ? 'shows ' + [w.sid ? esc(nameOf(w.sid)) + '\u2019s work' : '', w.key ? 'the answers' : ''].filter(Boolean).join(' and ') : 'only the task') + '</span>') +
         (can ? '<span class="brb">' + (cur !== '*' && L.includes(cur) ? '<button type="button" class="chip' + (w.sid === cur ? ' on' : '') + '" data-show1="sid">' + (w.sid === cur ? 'Hide' : 'Show') + ' ' + esc(nameOf(cur)) + '\u2019s work</button>' : '') + (st.keys && marked(st) ? '<button type="button" class="chip' + (w.key ? ' on' : '') + '" data-show1="key">' + (w.key ? 'Hide' : 'Show') + ' answers</button>' : '') + '</span>' : '') + '</div>';
     }
     return h;
@@ -335,7 +344,7 @@
   if (ROLE === 'teacher') document.addEventListener('change', e => { if (e.target.id !== 'stuName') return; const v = e.target.value.trim(); if (v) T.names[cur] = v; else delete T.names[cur]; commit(); });
 
   function studentSnap() {
-    return { type: 's', sid: S.sid, name: S.name || '', old: !!S.old, ver: VER, hid: document.visibilityState === 'hidden', ans: S.ans, sub: S.sub, gm: S.gm, joined: S.joined, view: G.stage, vid: vidReport(), tr: Object.keys(G.tr), ph: phReport(),
+    return { type: 's', pk: cdPub, sid: S.sid, name: S.name || '', old: !!S.old, ver: VER, hid: document.visibilityState === 'hidden', ans: S.ans, sub: S.sub, gm: S.gm, joined: S.joined, view: G.stage, vid: vidReport(), tr: Object.keys(G.tr), ph: phReport(),
       ui: { w: document.documentElement.clientWidth, h: innerHeight, sy: Math.round(scrollY), z: +document.documentElement.style.getPropertyValue('--z') || 1, fit: fitMem.k, snd: sndOn(), cal: CALM.matches, mov: moveOn(), xw: S.xw || {}, tap: tapping(), pic: !!$('#bigpic') } };
   }
   const phReport = () => ph ? { k: ph.k, id: ph.id, ms: ph.ms, key: ph.k + ph.at, el: Date.now() - ph.at, bon: bon ? { cards: bon.cards, pos: bon.pos, down: !!bon.down, won: bon.won, look: bon.look, cap: ($('.gbon .gcap', app) || {}).textContent || '' } : null } : null;
@@ -346,7 +355,7 @@
     window.addEventListener('message', e => {
       if (e.source !== window.parent || e.origin !== location.origin || !e.data || !e.data.mir) return; if (e.data.back) { mirFree(false); mirFollow(); return; } const { t, s, tr, vh } = e.data, before = sig(); ['--uvh', '--usvh'].forEach(n => document.documentElement.style.setProperty(n, vh / 100 + 'px')); lowScreen(vh);
       Object.assign(MV, s.ui || {}); document.documentElement.style.setProperty('--z', MV.z); const zp = $('.zp'); if (zp) zp.textContent = Math.round(MV.z * 100) + '%'; calmSet();
-      S.xw = MV.xw || {}; S.ans = s.ans || {}; S.sub = s.sub || {}; S.gm = s.gm || {}; S.joined = !!s.joined; S.seen = { ...(t.reopen || {}) }; S.wipeSeen = t.wipe; S.focusSeen = t.focus; G = t; G.tr = tr; gAt = Date.now();
+      S.xw = MV.xw || {}; S.ans = s.ans || {}; S.sub = s.sub || {}; S.gm = s.gm || {}; S.joined = !!s.joined; S.seen = { ...(t.reopen || {}) }; S.wipeSeen = t.wipe; S.focusSeen = t.focus; G = t; G.tr = tr; gAt = Date.now(); CD.card = e.data.card || null;
       const p = s.ph; if (!p) { if (ph) phStop(); } else if (!ph || ph.key !== p.key) { phStop(); if (p.ms - p.el > 0 || p.k === 'bonus') { ph = { k: p.k, id: p.id, ms: p.ms, at: Date.now() - p.el, key: p.key }; if (p.k !== 'bonus') phT = setTimeout(phEnd, p.ms - p.el); } }
       if (ph && p && p.bon) bon = { ...p.bon, T: [] };
       const moved = before !== sig(); if (moved) paint(); else fillAll(); gmRefresh();
@@ -383,8 +392,29 @@
     f.style.cssText = 'width:' + w + 'px;height:' + tall + 'px;transform:scale(' + k + ')'; mir.vh = h;
     let fo = $('.fold', m); if (!fo) { fo = document.createElement('div'); fo.className = 'fold'; fo.innerHTML = '<span>The student\u2019s screen ends here</span>'; m.appendChild(fo); } let off = 0; try { off = live ? Math.max(0, (u.sy || 0) - f.contentWindow.scrollY) : 0; } catch (e) { } fo.hidden = (tall - h - off) * k < 40; fo.style.top = (h + off) * k + 'px'; fo.style.display = fo.hidden ? 'none' : '';
     let bk = $('.mback', m); if (!bk) { bk = document.createElement('button'); bk.type = 'button'; bk.className = 'mback'; bk.textContent = 'Back to what the student sees now'; bk.onclick = () => f.contentWindow.postMessage({ mir: 1, back: 1 }, location.origin); m.appendChild(bk); } bk.style.display = mir.free ? '' : 'none'; if (mir.free) fo.style.display = 'none';
-    if (mir.ready) { const d = { mir: 1, vh: mir.vh, t: mine(teacherSnap(), cur), s: R, tr: {} }; Object.keys(T.tr).filter(x => T.tr[x]).forEach(x => { d.tr[x] = UNIT.transcripts[stageById(x).transcriptPart]; }); const j = JSON.stringify(d); if (j !== mir.last) { mir.last = j; f.contentWindow.postMessage(JSON.parse(j), location.origin); } }
+    if (mir.ready) { const d = { mir: 1, card: cdFor(cur), vh: mir.vh, t: mine(teacherSnap(), cur), s: R, tr: {} }; Object.keys(T.tr).filter(x => T.tr[x]).forEach(x => { d.tr[x] = UNIT.transcripts[stageById(x).transcriptPart]; }); const j = JSON.stringify(d); if (j !== mir.last) { mir.last = j; f.contentWindow.postMessage(JSON.parse(j), location.origin); } }
   }
+  /* an answer given, or a task sent, outside the visible part of the teacher page: a small button at the edge says so. A click goes there; the page never moves by itself */
+  let news = null;
+  function newsFrom(sid, was, now) {
+    const st = stageById(viewId); if (!st || !EXAM.includes(st.type) || viewAs || finishing || PANEL || T.wipe > Date.now() - 6000) return;
+    const a = (was.ans || {})[st.id] || {}, b = now.ans[st.id] || {}, x = ((was.ui || {}).xw || {})[st.id] || {}, y = ((now.ui || {}).xw || {})[st.id] || {}, f = Object.keys(b).find(k => b[k] && b[k] !== a[k]) || Object.keys(y).find(k => y[k] && !x[k]);
+    if (now.sub[st.id] && !(was.sub || {})[st.id]) news = { id: st.id, sid, sent: 1 }; else if (f) news = { id: st.id, sid, f }; else return; setTimeout(newsPaint, 60);
+  }
+  function newsAt() {
+    const m = $('.tmain'); if (!news || !m || news.id !== viewId || viewAs || finishing) return null;
+    if (news.sent) return cur === '*' ? $('.gtab thead', m) : $('[data-foot]', m);
+    const f = CSS.escape(news.f); return cur === '*' ? $('.gtab [data-row="' + f + '"]', m) || $('.gtab [data-row="' + CSS.escape(news.f.replace(/[a-z]$/, '')) + '"]', m) : ['[data-xl="' + f + '"]', '[data-bg="' + f + '"]', '[data-ord="' + f + '"]', 'input[data-f="' + f + '"]', '[data-show="' + f + '"]', '[data-f="' + f + '"].sel', '[data-f="' + f + '"]'].map(q => $(q, m)).find(e => e && e.getClientRects().length) || null;
+  }
+  function newsPaint() {
+    let b = $('#news'); const e = newsAt(); if (!e) { if (b) b.remove(); if (news && news.id !== viewId) news = null; return; }
+    const r = e.getBoundingClientRect(), top = ($('.top') || $('header')).getBoundingClientRect().bottom, up = r.bottom < top + 8, down = r.top > innerHeight - 24 - (document.body.classList.contains('hasaud') && $('#audbar') ? $('#audbar').offsetHeight : 0);
+    if (!up && !down) { news = null; if (b) b.remove(); return; }
+    const st = stageById(viewId), n = news.f ? (news.f.match(/^\d+/) || [''])[0] : '', who = many() ? nameOf(news.sid) + ': ' : '', w = news.sent ? 'sent' : (st.type === 'lines' ? 'line ' : 'number ') + n + ' answered', t = (up ? '\u2191 ' : '\u2193 ') + (news.sent || n ? who + (who ? w : w[0].toUpperCase() + w.slice(1)) : who + 'new answer');
+    if (!b) { b = document.createElement('button'); b.type = 'button'; b.id = 'news'; b.className = 'btn'; b.onclick = () => { const x = newsAt(); news = null; b.remove(); if (x) x.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth' }); }; document.body.appendChild(b); }
+    b.classList.toggle('up', up); if (b.textContent !== t) b.textContent = t;
+  }
+  if (ROLE === 'teacher') { window.addEventListener('scroll', newsPaint, { passive: true, capture: true }); setInterval(newsPaint, 700); }
   let lastTrSent = 0, rsT = 0;
   if (ROLE === 'teacher') window.addEventListener('pagehide', () => save('RS', RS));
   function receive(m) {
@@ -392,8 +422,9 @@
       const sid = m.sid || 'first', was = RS[sid] || blank(), hadSub = JSON.stringify(was.sub), hadGm = JSON.stringify(was.gm || {}), hadName = nameOf(sid), listed = roster().length;
       const gap = !AT[sid] || Date.now() - AT[sid] > 5000;
       if (m.old && !RS[sid] && RS.first && JSON.stringify(RS.first.ans) === JSON.stringify(m.ans || {})) { T.P[sid] = T.P.first || P0(); delete RS.first; delete T.P.first; if (cur === 'first') { cur = T.cur = sid; } }      // the one student of a room from before there were numbers
-      const now = RS[sid] = { name: String(m.name || '').slice(0, 24), sid, ver: m.ver, hid: !!m.hid, ph: m.ph || null, ui: m.ui || was.ui, ans: m.ans || {}, sub: m.sub || {}, gm: m.gm || {}, joined: m.joined, view: m.view, vid: m.vid, tr: m.tr || [], at: Date.now() };
-      AT[sid] = Date.now(); delete T.gone[sid]; if (!T.order.includes(sid)) T.order.push(sid); settle(); clearTimeout(rsT); rsT = setTimeout(() => save('RS', RS), 300);
+      const now = RS[sid] = { pk: m.pk || null, name: String(m.name || '').slice(0, 24), sid, ver: m.ver, hid: !!m.hid, ph: m.ph || null, ui: m.ui || was.ui, ans: m.ans || {}, sub: m.sub || {}, gm: m.gm || {}, joined: m.joined, view: m.view, vid: m.vid, tr: m.tr || [], at: Date.now() };
+      AT[sid] = Date.now(); delete T.gone[sid]; if (!T.order.includes(sid)) T.order.push(sid); numFor(sid); settle(); clearTimeout(rsT); rsT = setTimeout(() => save('RS', RS), 300);
+      if (sid === cur || cur === '*') newsFrom(sid, was, now);
       // transcripts travel only when switched on, and are re-sent if the student lost them
       const missing = Object.keys(T.tr).filter(k => T.tr[k] && !now.tr.includes(k));
       if (missing.length && Date.now() - lastTrSent > 3000) { lastTrSent = Date.now(); const tr = {}; missing.forEach(k => tr[k] = UNIT.transcripts[stageById(k).transcriptPart]); sendMsg({ type: 'tr', tr }); }
@@ -414,7 +445,7 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
         if (u.n < 3 && Date.now() - u.at > 20000) { let kept = false; try { sessionStorage.setItem('gcu:upd', JSON.stringify({ v: m.ver, n: u.n + 1, at: Date.now() })); kept = true; } catch (e) { } if (kept) { location.replace(location.pathname + '?u=' + m.ver + '-' + (u.n + 1) + location.hash); return; } }
       }
       const before = sig();
-      const tr = G.tr; G = mine(m, S.sid); G.tr = {}; (m.trOn || []).forEach(k => { if (tr[k]) G.tr[k] = tr[k]; });
+      const tr = G.tr; G = mine(m, S.sid); cdIn(G.cd); G.tr = {}; (m.trOn || []).forEach(k => { if (tr[k]) G.tr[k] = tr[k]; });
       const back = Date.now() - gAt > 5000; gAt = Date.now(); if (back) push(0);
       let wiped = false;
       if (G.wipe && G.wipe !== S.wipeSeen) { S.wipeSeen = G.wipe; S.xw = {}; S.ans = {}; S.sub = {}; S.seen = {}; S.gm = {}; save('S', S); wiped = true; const ap = $('#app'); if (ap) ap.innerHTML = ''; push(); }
@@ -792,6 +823,7 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
       if (mode === 'teacher') h += '<div class="critbox"><h3>What you heard (only you see this)</h3>' + st.criteria.map((c, i) => '<p class="crit"><span>' + esc(c) + '</span> ' + CAN.map((x, k) => '<button type="button" class="cbtn" data-crit="' + i + '" data-c="' + k + '">' + x + '</button>').join('') + '</p>').join('') + '</div>';
     }
     if (st.type === 'check') h += fieldsHtml(st, ro) + (st.homework ? '<div class="home"><h3>Homework</h3><p>' + esc(st.homework) + '</p></div>' : '');
+    if (st.type === 'cards') h += '<div data-cards></div>';
     if (isGame(st)) h += '<div data-gm></div><div data-ww></div>';
     return h;
   }
@@ -844,7 +876,7 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
       // the choice "Incorrect" has its own mark: it can be right while the word is wrong. The student's page has no key until the task ends, so there only a full mark colours it
       const kx = mode === 'teacher' ? (st.keys || {})[id] : (keys || {})[id], good = !marks || !on ? null : kx ? ![].concat(kx).includes('\u2713') : marks.f[id] > 0 ? true : null; bx.classList.toggle('ok', good === true); bx.classList.toggle('no', good === false);
       bx.disabled = mode !== 'student' || !!locked; if (mode === 'student') $$('.wd', li).forEach(w => { w.disabled = !on || !!locked; });
-      const txt = word ? 'Extra word: ' + word : on && !locked ? (mode === 'teacher' ? 'No word chosen yet' : tapping() ? 'Tap the extra word' : 'Click the extra word') : ''; say.hidden = !txt; say.classList.toggle('got', !!word); say.classList.toggle('ok', !!word && !!marks && marks.f[id] > 0); say.classList.toggle('no', !!word && !!marks && marks.f[id] === 0); if (say.textContent !== txt) say.textContent = txt;
+      const txt = word ? 'Extra word: ' + word : on && mode === 'teacher' ? 'word?' : on && !locked ? (tapping() ? 'Tap the extra word' : 'Click the extra word') : ''; say.hidden = !txt; say.classList.toggle('got', !!word); say.classList.toggle('ok', !!word && !!marks && marks.f[id] > 0); say.classList.toggle('no', !!word && !!marks && marks.f[id] === 0); if (say.textContent !== txt) say.textContent = txt;
     });
     const optsOn = !!((ROLE === 'teacher' ? T.opts : G.opts) || {})[st.id];
     root.classList.toggle('withopts', optsOn);
@@ -1658,6 +1690,176 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
     stage.addEventListener('dragend', () => { gmDrag = null; });
   }
 
+  /* ---------- role cards: every student gets a card of their own ----------
+     Each student's page makes a pair of keys and sends the open half. The teacher page locks a card for one page only, so nobody else in the class can read it.
+     The pictures wait locked on every page; their keys are on the card. The other half reaches a student only when the teacher presses "Reveal all".
+     T.cd[stage]: n = the deal (its time), seats = who has which role in which group ('T' = the teacher, role 'L' = listener) */
+  const CD = { box: '', card: null, left: 0, at: 0 }, CDB = {}, LISTEN = { who: 'The listener', sit: 'You listen this time. You play in the next round.', goal: 'Write down two phrases that worked and one you would say differently.', secret: 'After the reveal, you speak first.', ask: ['A phrase that worked', 'Another phrase that worked', 'One to say differently'], say: ['I liked the way you said \u2026', 'You could also say \u2026'], hint: 'Listen for how they say no.' };
+  let cdPub = null, cdPriv = null, cdSee = '';      // cdSee: the stage whose cards the teacher looks at. Never saved, so a shared page starts without them
+  const ecdh = { name: 'ECDH', namedCurve: 'P-256' };
+  async function cdKeys() {
+    if (MIRROR || BOARD || HOME || !UNIT.stages.some(s => s.type === 'cards')) return; const box = ROLE === 'teacher' ? T : S;
+    try {
+      if (!box.ek) { const p = await crypto.subtle.generateKey(ecdh, true, ['deriveKey']); box.ek = { d: await crypto.subtle.exportKey('jwk', p.privateKey), p: bu(new Uint8Array(await crypto.subtle.exportKey('raw', p.publicKey))) }; save(ROLE === 'teacher' ? 'T' : 'S', box); }
+      cdPriv = await crypto.subtle.importKey('jwk', box.ek.d, ecdh, false, ['deriveKey']); cdPub = box.ek.p;
+    } catch (e) { cdPriv = null; }
+  }
+  const cdKey = async pub => crypto.subtle.deriveKey({ name: 'ECDH', public: await crypto.subtle.importKey('raw', ub(pub), ecdh, false, []) }, cdPriv, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+  const cdNow = () => { const s = stageById(T.stage); return s && s.type === 'cards' ? s : null; };
+  const cdOf = st => { T.cd = T.cd || {}; return T.cd[st.id] = T.cd[st.id] || { n: 0, grp: '', key: '', seats: [], sent: false, reveal: false, hints: {}, phr: true, trend: 'none' }; };
+  const cdCard = (st, r) => r === 'L' ? LISTEN : st.roles[r], cdName = k => k === 'T' ? 'You' : nameOf(k);
+  const andList = L => L.length < 2 ? L.join('') : L.slice(0, -1).join(', ') + ' and ' + L[L.length - 1];
+  function cdOpts(st, n) {      // the ways to group this many students with this set
+    const r = Object.keys(st.roles).length, p = n >> 1, W = p === 1 ? 'One pair' : ['', '', 'Two', 'Three', 'Four', 'Five'][p] ? ['', '', 'Two', 'Three', 'Four', 'Five'][p] + ' pairs' : p + ' pairs', all = n > 2 && n <= r ? [['all', 'All ' + n + ' together']] : [];
+    if (n < 2) return [['me', 'With you']];
+    if (n % 2) return [...all, ['pairs', W + ' and a listener'], ['me', W + ', one with you']];
+    return st.prefer === 'all' ? [...all, ['pairs', W]] : [['pairs', W], ...all];
+  }
+  function cdSeats(st) {      // who gets which card. A deal that is out stays as it is until the teacher deals again
+    const c = cdOf(st), L = roster().filter(onl), key = L.join(); if (c.sent || (c.key === key + c.grp && c.seats.length)) return c;
+    const o = cdOpts(st, L.length); if (!o.some(x => x[0] === c.grp)) c.grp = o[0][0]; c.key = key + c.grp; const out = [], p = L.length >> 1;
+    if (c.grp === 'all') L.forEach((s, i) => out.push({ s, role: 'ABCDE'[i], g: 1 }));
+    else L.forEach((s, i) => { if (!(L.length % 2 && i === L.length - 1)) out.push({ s, role: 'AB'[i % 2], g: 1 + (i >> 1) }); else if (c.grp === 'me') out.push({ s, role: 'A', g: p + 1 }, { s: 'T', role: 'B', g: p + 1 }); else out.push({ s, role: 'L', g: p }); });
+    c.seats = out; return c;
+  }
+  const cdGroups = c => [...new Set(c.seats.map(s => s.g))].map(g => c.seats.filter(s => s.g === g));
+  function cdFor(sid) {      // the card of one page: this, and nothing else, reaches the student
+    const st = cdNow(), c = st && (T.cd || {})[st.id], me = c && c.sent && c.seats.find(x => x.s === sid); if (!me) return null;
+    const k = cdCard(st, me.role), mates = c.seats.filter(x => x.g === me.g && x !== me);
+    const med = (m, mine) => { if (!m) return null; const o = JSON.parse(JSON.stringify(m)); if (o.t === 'chart') { const all = c.reveal || c.trend === 'both', up = o.up, dn = o.down, tr = o.tr; delete o.up; delete o.down; delete o.tr; if (all || (mine && c.trend === 'own' && tr === 'up')) o.up = up; if (all || (mine && c.trend === 'own' && tr === 'down')) o.down = dn; } if (c.reveal && st.diffs) { if (o.t === 'rep') o.on = st.diffs.map(d => d.k); if (o.t === 'spot') o.rings = st.diffs.map(d => (o.v === 'b' && d.b) || d.a); } return o; };
+    return { id: st.id, n: c.n, role: me.role, who: k.who, sit: k.sit, goal: k.goal, secret: k.secret, ask: k.ask, say: c.phr ? k.say : null, media: med(k.media, true), hint: c.hints[sid] || '', mates: mates.map(x => ({ role: x.role, name: x.s === 'T' ? 'your teacher' : cdName(x.s) })),
+      rest: c.reveal && me.role !== 'L' ? mates.filter(x => x.role !== 'L').map(x => { const q = cdCard(st, x.role); return { role: x.role, who: q.who, secret: q.secret, media: k.media && q.media && q.media.t === 'chart' ? null : med(q.media) }; }) : null };
+  }
+  async function cdSeal() {      // locks the cards for the pages they belong to; a card that hasn't changed is locked once
+    if (ROLE !== 'teacher' || !cdPriv) return; const st = cdNow(), c = st && (T.cd || {})[st.id]; if (!c || !c.sent) return;
+    if (T.ek && T.ek.p !== cdPub) await cdKeys();      // the lesson was taken over from another device, with its keys
+    for (const x of c.seats) { const pk = x.s !== 'T' && (RS[x.s] || {}).pk; if (!pk) continue; const card = cdFor(x.s), sg = pk + cdPub + JSON.stringify(card); if ((CDB[x.s] || {}).sg === sg) continue; try { CDB[x.s] = { sg, box: { p: cdPub, b: await seal(card, await cdKey(pk)) } }; } catch (e) { } }
+  }
+  function cdBoxes() { const st = ROLE === 'teacher' && cdNow(), c = st && (T.cd || {})[st.id]; if (!c || !c.sent) return []; return c.seats.filter(x => CDB[x.s] && (RS[x.s] || {}).pk && CDB[x.s].sg === RS[x.s].pk + cdPub + JSON.stringify(cdFor(x.s))).map(x => [x.s, CDB[x.s].box]); }
+  async function cdIn(d) {      // the student's page: opens its own card
+    if (!d) { if (CD.box) { CD.box = ''; CD.card = null; } return; } if (d.b === CD.box || !cdPriv) return; CD.box = d.b;
+    let card; try { card = await open(d.b, await cdKey(d.p)); } catch (e) { CD.box = ''; return; } if (CD.box !== d.b) return;
+    const a = S.ans[card.id]; if (!a || a.n !== String(card.n)) { S.ans[card.id] = { n: String(card.n) }; save('S', S); } CD.card = card; push(0); fillAll();      // a new deal starts with nothing ticked
+  }
+  const cdLeft = (st, c) => Math.max(0, st.min * 60 - (c.sent ? Math.floor((Date.now() - c.n) / 1000) : 0));
+  function cdBoard(st) {      // the page to share: no card before "Reveal all", and never a name
+    const c = cdSeats(st), role = [...new Set(c.seats.map(x => x.role))].filter(r => r !== 'L').sort();
+    return { id: st.id, sent: c.sent, left: cdLeft(st, c), groups: cdGroups(c).map(g => g.map(x => x.role)), all: c.reveal && c.sent ? role.map(r => { const q = cdCard(st, r), s = c.seats.find(x => x.role === r), m = q.media && JSON.parse(JSON.stringify(q.media)); if (m && st.diffs) { if (m.t === 'rep') m.on = st.diffs.map(d => d.k); if (m.t === 'spot') m.rings = st.diffs.map(d => (m.v === 'b' && d.b) || d.a); } return s && { role: r, who: q.who, secret: q.secret, media: m }; }) : null };
+  }
+  /* the pictures: fetched while the students wait, opened with the key on the card */
+  const CRAW = {}, CURL = {}, CSRC = {};
+  const cdFetch = f => CRAW[f] = CRAW[f] || (async () => { for (let i = 0; ; i++) try { const r = await fetch(f); if (!r.ok) throw 0; return new Uint8Array(await r.arrayBuffer()); } catch (e) { if (i > 3) { delete CRAW[f]; throw e; } await new Promise(z => setTimeout(z, 1200)); } })();
+  const cdUrl = (f, k) => CURL[f] = CURL[f] || (async () => { try { const raw = await cdFetch(f); return URL.createObjectURL(new Blob([await crypto.subtle.decrypt({ name: 'AES-GCM', iv: raw.slice(0, 12) }, await impKey(k), raw.slice(12))], { type: 'image/jpeg' })); } catch (e) { delete CURL[f]; throw e; } })();
+  const cdPics = root => $$('img[data-ef]:not([src])', root).forEach(i => { if (i._b) return; i._b = 1; cdUrl(i.dataset.ef, i.dataset.ek).then(u => { CSRC[i.dataset.ef] = u; i.src = u; }).catch(() => { i.alt = 'The picture could not be loaded. Please reload the page.'; i._b = 0; }); });
+  const cdAhead = st => (st.pics || []).forEach(f => cdFetch(f).catch(() => { }));
+  /* what a card can show: photos, two photos, a picture with differences, a report, a line chart, bars. Charts and reports are drawn from their numbers */
+  function cdMedia(m, o) {
+    if (!m) return ''; o = o || {}; const img = (s, alt) => '<img data-ef="' + esc(s.f) + '" data-ek="' + esc(s.k) + '"' + (CSRC[s.f] ? ' src="' + CSRC[s.f] + '"' : '') + ' width="1100" height="825" alt="' + esc(alt) + '">';
+    if (m.t === 'img') return '<div class="rk-pic">' + img(m.src, m.alt) + (m.flicker ? '<i class="rk-flick" style="--fx:' + m.flicker[0] + '%;--fy:' + m.flicker[1] + '%"></i>' : '') + '</div>';
+    if (m.t === 'two') return '<div class="rk-pic two">' + m.src.map((s, i) => img(s, m.alts[i])).join('') + '</div>';
+    if (m.t === 'spot') return '<div class="rk-pic spot"' + (o.live ? ' data-rkspot' : '') + '>' + img(m.src, m.alt) + (m.rings || []).map(b => '<i class="rk-ring" style="left:' + b[0] * 100 + '%;top:' + b[1] * 100 + '%;width:' + (b[2] - b[0]) * 100 + '%;height:' + (b[3] - b[1]) * 100 + '%"></i>').join('') + '<span data-rkdots></span></div>';
+    if (m.t === 'rep') return '<div class="rk-rep"><p class="rk-rh"><b>' + esc(m.head) + '</b> ' + esc(m.sub) + '</p>' + m.tiles.map(t => { const tag = o.live ? 'button' : 'div'; return '<' + tag + ' class="rk-tile' + ((m.on || []).includes(t.k) ? ' hit' : '') + '"' + (o.live ? ' type="button"' : '') + ' data-rktile="' + esc(t.k) + '"><span>' + esc(t.l) + '</span>' + (t.big ? '<strong>' + esc(t.big) + '</strong>' : '') + (t.bars ? '<span class="rk-bars">' + t.bars.map((b, i) => '<span><em>' + b + '</em><i style="height:' + b / Math.max(2.4, ...t.bars) * 41 + 'px"></i>' + esc(t.lab[i]) + '</span>').join('') + '</span>' : '') + (t.line ? '<svg viewBox="0 0 120 58" aria-hidden="true"><polyline points="' + t.line.map((r, i) => (14 + i * 42) + ',' + (58 - r * 6.4)).join(' ') + '"/></svg>' : '') + (t.sm ? '<strong class="sm">' + esc(t.sm) + '</strong>' : '') + '</' + tag + '>'; }).join('') + '</div>';
+    if (m.t === 'bars') { const top = Math.max(...m.v); return '<figure class="rk-week"><figcaption>' + esc(m.cap) + '</figcaption><div>' + m.v.map((v, i) => '<span' + (v === top ? ' class="top1"' : '') + '><b>' + v + '</b><i style="height:' + v / top * 62 + '%"></i>' + esc(m.lab[i]) + '</span>').join('') + '</div></figure>'; }
+    if (m.t === 'chart') {
+      const V = m.v, n = V.length, G0 = m.grid, st = G0[1] - G0[0], lo = G0[0] - st, f = 104 / (G0[G0.length - 1] - lo), X = i => 34 + i * (297 / (n - 1)), Y = v => 150 - (v - lo) * f;
+      const fit = (a, b) => { const xs = [...Array(b - a + 1)].map((_, i) => a + i), N = xs.length, mx = xs.reduce((p, q) => p + q) / N, my = xs.reduce((p, q) => p + V[q], 0) / N, k = xs.reduce((p, x) => p + (x - mx) * (V[x] - my), 0) / xs.reduce((p, x) => p + (x - mx) ** 2, 0); return [a, my + k * (a - mx), b, my + k * (b - mx)]; };
+      const tr = (d, c) => { if (!d) return ''; const q = fit(d[0], d[1]), dn = c === 'down'; return '<line class="tr ' + c + '" x1="' + X(q[0]) + '" y1="' + Y(q[1]) + '" x2="' + X(q[2]) + '" y2="' + Y(q[3]) + '"/><text class="tl" x="' + (dn ? X(d[1]) : X(d[0])) + '" y="' + (dn ? Y(V[d[1]]) + 24 : Y(q[1]) - 14) + '" text-anchor="' + (dn ? 'end' : 'start') + '">' + esc(d[2]) + '</text>'; };
+      return '<figure class="rk-chart" data-rkch="' + esc(JSON.stringify(V.map((v, i) => (m.names || m.lab)[i] + ': ' + v + ' ' + (m.unit || '')))) + '"><figcaption>' + esc(m.cap) + '</figcaption><output>' + (o.look ? '' : (tapping() ? 'Tap' : 'Point at') + ' a month to read its number') + '</output><svg viewBox="0 0 352 178" role="img" aria-label="' + esc(m.alt) + '">' + G0.map(v => '<line class="gr" x1="28" x2="340" y1="' + Y(v) + '" y2="' + Y(v) + '"/><text x="22" y="' + (Y(v) + 4) + '" text-anchor="end">' + v + '</text>').join('') +
+        '<polyline class="ln" pathLength="1" points="' + V.map((v, i) => X(i) + ',' + Y(v)).join(' ') + '"/>' + tr(m.up, 'up') + tr(m.down, 'down') + (m.mark || []).map(i => '<circle cx="' + X(i) + '" cy="' + Y(V[i]) + '" r="4"/><text class="v" x="' + X(i) + '" y="' + (Y(V[i]) - 9) + '" text-anchor="middle">' + V[i] + '</text>').join('') +
+        V.map((_, i) => (i % 2 ? '' : '<text x="' + X(i) + '" y="170" text-anchor="middle">' + esc(m.lab[i]) + '</text>') + '<rect class="hit" data-rkm="' + i + '" x="' + (X(i) - 13.5) + '" y="8" width="27" height="150"/>').join('') + '</svg></figure>';
+    }
+    return '';
+  }
+  ['pointerover', 'pointerdown'].forEach(n => document.addEventListener(n, e => { const h = e.target.closest && e.target.closest('[data-rkm]'), f = h && h.closest('.rk-chart'); if (f) $('output', f).textContent = JSON.parse(f.dataset.rkch)[h.dataset.rkm]; }));
+  const cdMarks = a => { try { return JSON.parse((a || {}).m || '[]'); } catch (e) { return []; } };
+  const cdDots = (root, a) => { const M = cdMarks(a), d = $('[data-rkdots]', root); if (d) { const h = M.map(p => '<i class="rk-dot" style="left:' + p[0] * 100 + '%;top:' + p[1] * 100 + '%"></i>').join(''); if (d._h !== h) { d._h = h; d.innerHTML = h; } } $$('[data-rktile]', root).forEach(t => { const on = M.includes(t.dataset.rktile); t.classList.toggle('on', on); if (t.tagName === 'BUTTON') t.setAttribute('aria-pressed', on); }); };
+  const cdRole = r => r === 'L' ? 'Listener' : 'Role ' + r;
+  function cdStudent(root, st) {      // the student's page, and the page to share
+    if (BOARD) { cdBoardPaint(root, st); return; }
+    const box = $('[data-cards]', root); if (!box) return; const c = CD.card && CD.card.id === st.id ? CD.card : null, a = S.ans[st.id] || {}; document.body.classList.toggle('dealt', !!c); if (!box._pre) { box._pre = 1; cdAhead(st); }
+    const h = !c ? '<div class="rk-wait"><b>Your card will appear here</b><p>Keep this page open. You can talk in the call as usual.</p></div>' : JSON.stringify(c);
+    if (box._h !== h) {
+      const fresh = c && box._n !== c.n, sc = $('.rk-text', box), y = sc && !fresh ? sc.scrollTop : 0, sayOn = !fresh && !!$('.rk-say[open]', box); box._h = h; box._n = c && c.n;
+      if (!c) box.innerHTML = h;
+      else {
+        const other = c.mates.filter(m => m.role !== 'L'), hear = c.mates.filter(m => m.role === 'L'), talk = c.role === 'L' ? 'You listen to ' + andList(other.map(m => m.name)) : 'You talk to ' + andList(other.map(m => m.name)) + (hear.length ? '. ' + hear[0].name + ' listens' : '');
+        box.innerHTML = '<article class="rk r' + c.role + ' m-' + (c.media ? c.media.t : 'none') + (c.rest ? ' rv' : '') + (fresh && moveOn() ? ' arrive' : '') + '"><header><div><b>' + cdRole(c.role) + '</b><h2>' + esc(c.who) + '</h2></div><p>' + esc(talk) + '</p></header><div class="rk-body">' + (c.media ? '<div class="rk-media">' + cdMedia(c.media, { live: !c.rest }) + '</div>' : '') + '<div class="rk-text">' +
+          (c.hint ? '<p class="rk-hint" role="status"><b>From your teacher, only to you</b> ' + esc(c.hint) + '</p>' : '') + '<p>' + esc(c.sit) + '</p><p class="rk-goal"><b>Your goal</b> ' + esc(c.goal) + '</p><button type="button" class="rk-secret" data-rksec><b>Only you know this</b><span></span></button>' +
+          (c.say ? '<details class="rk-say"' + (sayOn ? ' open' : '') + '><summary>Useful phrases</summary><p><b>Friendly</b> ' + esc(c.say[0]) + '</p><p><b>Firmer</b> ' + esc(c.say[1]) + '</p></details>' : '') + '</div></div><section class="rk-half r' + ((other[0] || {}).role || 'L') + 'h"><h3>' + (c.rest ? 'The other half' : c.role === 'L' ? 'What to listen for' : 'The other half: find it out by talking') + '</h3>' +
+          (c.rest ? c.rest.map(x => '<div class="rk-shown"><p><b>' + esc(x.who) + '</b> ' + esc(x.secret) + '</p>' + cdMedia(x.media) + '</div>').join('') : c.ask.map((q, i) => '<label><input type="checkbox" data-rkt="' + i + '"><span>' + esc(q) + '</span></label>').join('')) + '</section></article>';
+        if (fresh && !MIRROR) window.scrollTo(0, 0); const s2 = $('.rk-text', box); if (s2) s2.scrollTop = y;
+      }
+    }
+    if (!c) return; cdPics(box); const on = a.s === '1', sb = $('[data-rksec]', box); sb.setAttribute('aria-expanded', on); const t = on ? c.secret : (tapping() ? 'Tap' : 'Click') + ' to read. ' + (tapping() ? 'Tap' : 'Click') + ' again to hide.'; if ($('span', sb).textContent !== t) $('span', sb).textContent = t;
+    $$('[data-rkt]', box).forEach(i => { i.checked = a['t' + i.dataset.rkt] === '1'; }); if (!c.rest) cdDots($('.rk-media', box) || box, a);
+  }
+  if (ROLE === 'student' && !BOARD && !MIRROR) {
+    const put = (f, v) => { const id = CD.card.id; (S.ans[id] = S.ans[id] || {})[f] = v; save('S', S); push(0); fillAll(); }, my = () => S.ans[CD.card.id] || {};
+    document.addEventListener('change', e => { const i = e.target.closest('[data-rkt]'); if (i && CD.card) put('t' + i.dataset.rkt, i.checked ? '1' : ''); });
+    document.addEventListener('click', e => {
+      if (!CD.card || !e.target.closest) return; if (e.target.closest('[data-rksec]')) { put('s', my().s === '1' ? '' : '1'); return; }
+      const t = e.target.closest('button[data-rktile]'), p = e.target.closest('[data-rkspot]'), M = cdMarks(my());
+      if (t) { const k = t.dataset.rktile; put('m', JSON.stringify(M.includes(k) ? M.filter(x => x !== k) : [...M, k])); }
+      else if (p) { const r = p.getBoundingClientRect(), q = [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height].map(x => Math.round(x * 1000) / 1000), i = M.findIndex(m => Math.hypot(m[0] - q[0], m[1] - q[1]) < .06); if (i < 0) M.push(q); else M.splice(i, 1); put('m', JSON.stringify(M)); }
+    });
+  }
+  /* the page to share */
+  function cdBoardPaint(root, st) {
+    const box = $('[data-cards]', root), d = G.cdb && G.cdb.id === st.id ? G.cdb : null; if (!box || !d) return; if (!box._pre) { box._pre = 1; cdAhead(st); } CD.left = d.left; CD.at = gAt; CD.run = d.sent;
+    const h = d.all ? '<div class="rk-join j' + d.all.length + '">' + d.all.map(x => '<div class="r' + x.role + '"><h3>' + esc(x.who) + '</h3>' + cdMedia(x.media, { look: 1 }) + '<p>' + esc(x.secret) + '</p></div>').join('') + '</div>'
+      : '<div class="rk-pub"><p class="big">' + (d.sent ? 'Your card is on your own screen. Start talking.' : 'Open the lesson on your own screen and wait there for your card.') + '</p><ul>' + d.groups.filter(g => g.length > 1).map(g => '<li>' + g.map(r => '<span class="r' + r + '">' + (r === 'L' ? 'Listener' : r) + '</span>').join('') + '</li>').join('') + '</ul></div>';
+    const w = h + '<p class="rk-clock" data-rkclock></p>'; if (box._h !== w) { box._h = w; box.innerHTML = w; } cdPics(box); cdTick();
+  }
+  function cdTick() {
+    const e = $('[data-rkclock]', app); if (!e) return; let s; if (BOARD) s = Math.max(0, CD.left - (CD.run ? Math.floor((Date.now() - CD.at) / 1000) : 0)); else { const st = stageById(viewId); if (!st || st.type !== 'cards') return; s = cdLeft(st, cdOf(st)); }
+    const t = s ? mmss(s) : 'Time is up'; if (e.textContent !== t) e.textContent = t;
+  }
+  setInterval(cdTick, 1000);
+  /* the teacher's page: who gets which card, the four buttons, and the cards themselves behind a tick box */
+  const cdHit = (st, r, a) => { const m = cdCard(st, r).media, M = cdMarks(a); return !m || !st.diffs ? new Set() : new Set(st.diffs.filter(d => m.t === 'rep' ? M.includes(d.k) : M.some(p => { const b = (m.v === 'b' && d.b) || d.a; return p[0] >= b[0] && p[0] <= b[2] && p[1] >= b[1] && p[1] <= b[3]; })).map(d => d.k)); };
+  const cdAns = (st, c, k) => { const a = ((RS[k] || {}).ans || {})[st.id] || {}; return a.n === String(c.n) ? a : {}; };
+  function cdTeacher(root, st) {
+    const box = $('[data-cards]', root); if (!box || viewAs) return; if (!box._pre) { box._pre = 1; cdAhead(st); }
+    const c = cdSeats(st), L = roster().filter(onl), here = T.stage === st.id, sent = c.sent && here, see = cdSee === st.id, late = c.sent ? L.filter(k => !c.seats.some(x => x.s === k)) : [], gs = cdGroups(c), stu = c.seats.filter(x => x.s !== 'T');
+    const say = !L.length && !c.seats.length ? 'No student is connected yet.' : !sent ? (c.sent ? 'The students are on another task. Their cards come back when you send them here.' : 'Ready. Press Enter or Send cards.') : c.reveal ? 'Revealed. Everybody sees the other half.' : stu.length === 1 ? 'Sent. The card is out.' : 'Sent. ' + stu.length + ' cards are out.';
+    const btn = (id, l, dis, cl) => '<button type="button" class="btn' + (cl || '') + '" data-rkdo="' + id + '"' + (dis ? ' disabled' : '') + '>' + l + '</button>', tick = (id, l, on, ti) => '<label class="sw" title="' + ti + '"><input type="checkbox" data-rkset="' + id + '"' + (on ? ' checked' : '') + '> ' + l + '</label>';
+    const chart = Object.values(st.roles).some(r => r.media && r.media.t === 'chart'), many1 = L.length !== 1;
+    let h = '<div class="rk-ctl"><div class="rk-grp" role="group" aria-label="Who talks to whom">' + (L.length ? cdOpts(st, L.length).map(o => '<button type="button" class="chip' + (o[0] === c.grp ? ' on' : '') + '" data-rkgrp="' + o[0] + '">' + o[1] + '</button>').join('') : '') + '<span class="rk-clock" data-rkclock></span></div><div class="rk-btns">' + btn('send', c.sent ? 'Send again' : 'Send cards', !L.length, c.sent ? '' : ' pri') + btn('swap', 'Swap roles', c.seats.length < 2) + btn('back', 'Take cards back', !c.sent) + btn('reveal', c.reveal ? 'Hide again' : 'Reveal all', !sent) + '</div><p class="rk-stat" role="status">' + esc(say) + (late.length ? ' <b>' + esc(andList(late.map(cdName))) + ' joined later and has no card.</b> Press Send again.' : '') + '</p><div class="rk-tog">' +
+      tick('see', 'Show cards on my page', see, 'Off: the roles only, so the page can be shown. On: the cards with their secrets. It is off again after a reload.') + tick('phr', 'Useful phrases', c.phr, 'On: every card has two phrases to open') + (chart ? '<label class="sw">Trend lines <select data-rkset="trend">' + [['none', 'Hidden'], ['own', 'Each sees their own'], ['both', 'Everybody sees both']].map(o => '<option value="' + o[0] + '"' + (o[0] === c.trend ? ' selected' : '') + '>' + o[1] + '</option>').join('') + '</select></label>' : '') + '</div></div>';
+    const roles = [...new Set(c.seats.map(x => x.role))].sort((x, y) => 'ABCDEL'.indexOf(x) - 'ABCDEL'.indexOf(y));
+    h += '<div class="rk-cards">' + roles.map(r => {
+      const k = cdCard(st, r), who = c.seats.filter(x => x.role === r), solo = who.length === 1 && who[0].s !== 'T';
+      return '<article class="rk-t r' + r + '"' + (solo ? ' data-rkof="' + esc(who[0].s) + '"' : '') + '><header><b>' + cdRole(r) + '</b> ' + esc(andList(who.map(x => cdName(x.s)))) + '</header><h3>' + esc(k.who) + '</h3>' + (see ? cdMedia(cdTeachMedia(st, k.media, c), { look: 1 }) + '<p>' + esc(k.sit) + '</p><p><b>Goal</b> ' + esc(k.goal) + '</p><p><b>Secret</b> ' + esc(k.secret) + '</p>' : '') +
+        who.map(x => { if (x.s === 'T') return '<p class="rk-st">You play this one.' + (see ? '' : ' Tick \u201cShow cards on my page\u201d to read it.') + '</p>'; if (!sent) return '<p class="rk-st">' + esc(cdName(x.s)) + ' is waiting.</p>'; const a = cdAns(st, c, x.s), got = a.n, w = !onl(x.s) ? 'not connected' : !got ? 'the card is on its way' : a.s === '1' ? 'reading the secret' : 'has the card', t = k.ask.filter((_, i) => a['t' + i] === '1').length;
+          return '<div class="rk-who"><p class="rk-st"><i class="dot' + (onl(x.s) && got ? ' on' : '') + '"></i><b>' + esc(cdName(x.s)) + '</b>' + (gs.length > 1 ? ', group ' + x.g : '') + ': ' + w + (got ? ', ' + t + ' of ' + k.ask.length + ' ticked' : '') + '</p><button type="button" class="btn" data-rkhint="' + esc(x.s) + '" title="' + esc(see ? k.hint : 'Sends this student a short private hint') + '"' + (c.hints[x.s] ? ' disabled' : '') + '>' + (c.hints[x.s] ? 'Hint sent' : 'Send hint') + '</button></div>'; }).join('') + '</article>'; }).join('') + '</div>';
+    if (st.diffs && sent) {      // a difference counts when everybody in the group who has a picture has marked it
+      const G1 = gs.map(g => g.filter(x => x.s !== 'T' && cdCard(st, x.role).media)).filter(g => g.length).map(g => ({ g, f: g.map(x => cdHit(st, x.role, cdAns(st, c, x.s))) })), n = st.diffs.length, both = q => st.diffs.filter(d => q.f.every(s => s.has(d.k)));
+      h += '<div class="rk-found">' + G1.map(q => '<p><b>' + both(q).length + ' of ' + n + '</b> differences found' + (q.g.length > 1 ? ' by both, ' : ' by ') + esc(andList(q.g.map(x => cdName(x.s)))) + '</p>').join('') + (see ? '<ul>' + st.diffs.map(d => '<li><span>' + esc(d.n) + '</span>' + G1.map(q => q.g.map((x, i) => '<em class="r' + x.role + (q.f[i].has(d.k) ? ' y' : '') + '">' + x.role + (q.f[i].has(d.k) ? ' \u2713' : '') + '</em>').join('')).join('') + '</li>').join('') + '</ul>' : '') + '</div>';
+    }
+    if (box._h !== h) { const s = document.activeElement, k = s && box.contains(s) ? ['rkdo', 'rkset', 'rkgrp', 'rkhint'].map(n => s.dataset[n] && '[data-' + n + '="' + s.dataset[n] + '"]').find(Boolean) : ''; box._h = h; box.innerHTML = h; const f = k && $(k, box); if (f) f.focus({ preventScroll: true }); }
+    cdPics(box); if (see) $$('[data-rkof]', box).forEach(x => cdDots(x, cdAns(st, c, x.dataset.rkof))); cdTick();
+  }
+  const cdTeachMedia = (st, m, c) => { if (!m) return null; const o = { ...m }; if (o.t === 'chart') { const all = c.reveal || c.trend === 'both'; if (!(all || (c.trend === 'own' && m.tr === 'up'))) delete o.up; if (!(all || (c.trend === 'own' && m.tr === 'down'))) delete o.down; } return o; };
+  function cdDeal(st) { const c = cdOf(st), was = c.seats; if (c.sent) { c.sent = false; const L = roster().filter(onl); if (was.filter(x => x.s !== 'T').map(x => x.s).sort().join() === L.slice().sort().join()) c.sent = true; else { c.key = ''; cdSeats(st); } } else cdSeats(st); if (!c.seats.length) { c.sent = false; return; } c.n = Date.now(); c.sent = true; c.reveal = false; c.hints = {}; T.stage = st.id; T.closed = 0; clockOn(); commit(); }
+  if (ROLE === 'teacher') {
+    const here = () => { const s = stageById(viewId); return s && s.type === 'cards' && !viewAs && !finishing ? s : null; };
+    document.addEventListener('click', e => {
+      const b = e.target.closest && e.target.closest('[data-rkdo],[data-rkgrp],[data-rkhint]'), st = b && !b.disabled && here(); if (!st) return; const c = cdOf(st), d = b.dataset;
+      if (d.rkgrp) { if (d.rkgrp === c.grp && !c.sent) return; c.grp = d.rkgrp; c.sent = c.reveal = false; c.key = ''; commit(); }
+      else if (d.rkhint) { const x = c.seats.find(q => q.s === d.rkhint); if (x) c.hints[x.s] = cdCard(st, x.role).hint; commit(); }
+      else if (d.rkdo === 'send') cdDeal(st);
+      else if (d.rkdo === 'back') { c.sent = c.reveal = false; c.hints = {}; commit(); }
+      else if (d.rkdo === 'reveal') { c.reveal = !c.reveal; if (c.reveal) c.shown = 1; commit(); }
+      else if (d.rkdo === 'swap') { cdGroups(c).forEach(g => { const r = g.map(x => x.role); g.forEach((x, i) => { x.role = r[(i + 1) % r.length]; }); }); if (c.sent) cdDeal(st); else commit(); }
+    });
+    document.addEventListener('change', e => { const i = e.target.closest('[data-rkset]'), st = i && here(); if (!st) return; const k = i.dataset.rkset, c = cdOf(st); if (k === 'see') { cdSee = i.checked ? st.id : ''; fillAll(); } else { c[k] = k === 'trend' ? i.value : i.checked; commit(); } });
+    document.addEventListener('keydown', e => { if (e.key !== 'Enter' || e.repeat || e.defaultPrevented || e.ctrlKey || e.altKey || e.metaKey || $('#share') || $('dialog[open]')) return; const st = here(); if (!st || cdOf(st).sent || !roster().some(onl) || e.target.closest('button,a,select,textarea,summary,input')) return; e.preventDefault(); cdDeal(st); });
+  }
+  function cdReadable(st, a) {      // for the lesson record: which role the student had and what was found
+    const c = (T.cd || {})[st.id], x = c && c.seats.find(q => q.s === cur), o = {}; if (!x || !c.n) return o; const k = cdCard(st, x.role), now = a && a.n === String(c.n) ? a : {};
+    o.Role = (x.role === 'L' ? '' : x.role + ', ') + k.who; o['Ticked as found out'] = k.ask.filter((_, i) => now['t' + i] === '1').length + ' of ' + k.ask.length; if (st.diffs && k.media) o['Differences marked'] = cdHit(st, x.role, now).size + ' of ' + st.diffs.length; return o;
+  }
+
   /* ---------- student page ---------- */
   let joinSeen = false;
   const NAME = '<label class="jn">Your first name <input id="jname" maxlength="24" autocomplete="given-name" autocapitalize="words" spellcheck="false"></label>';
@@ -1670,7 +1872,7 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
   }
   function paintStudent() {
     if (BOARD) boardTools(); if (HOME) { homeSync(); if (!S.joined || !G.stage) { homeList(); return; } }
-    const st = stageById(G.stage); if (!S.joined || !isGame(st)) playMode(false);
+    const st = stageById(G.stage); if (!S.joined || !isGame(st)) playMode(false); if (!S.joined || !st || st.type !== 'cards') document.body.classList.remove('dealt');
     if (!S.joined) {
       showVideo(false); if ($('#jname', app)) return;      // the name is being typed: leave the page alone
       app.innerHTML = waitHtml(false);
@@ -1985,20 +2187,32 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
     const s = window.screen, w = window.open('plan.html#r=' + room + '&t=' + kTeach, 'lessonplan', 'popup=yes,left=' + (s.availLeft || 0) + ',top=' + (s.availTop || 0) + ',width=' + Math.round(s.availWidth / 3) + ',height=' + (s.availHeight - 40));
     if (w) w.focus(); else $('#planBtn').textContent = 'Allow pop-ups, then click again';
   }
-  function pacePaint() {
-    const nav = $('.tnav.paced'); if (!nav) return;
-    let min = (Date.now() - Date.parse(PLAN.start)) / 6e4;
-    if (paceDemo) { const d = (Date.now() - paceDemo) / 4e4 * PLAN.total; if (d >= PLAN.total || min > -1) paceDemo = 0; else min = d; }
-    const i = min < 0 ? -1 : PLAN.steps.findIndex(p => min < p.b), on = i >= 0, p = PLAN.steps[i], rows = $$('[data-pace]', nav), mark = $('#paceMark');
-    rows.forEach((r, k) => { const q = PLAN.steps[k]; r.classList.toggle('pnow', k === i); $('.pf', r).style.height = Math.max(0, Math.min(1, (min - q.a) / q.min)) * 100 + '%'; });
-    mark.hidden = !on; if (on) mark.style.top = rows[i].offsetTop + rows[i].offsetHeight * (min - p.a) / p.min + 'px';
-    const rl = $$('.rail .rs'), rm = $('#railMark'); rl.forEach((e, k) => { const q = PLAN.steps[k]; $('.rf', e).style.height = Math.max(0, Math.min(1, (min - q.a) / q.min)) * 100 + '%'; e.classList.toggle('pnow', k === i); });
-    if (rm) { rm.hidden = !on; if (on) rm.style.top = rl[i].offsetTop + rl[i].offsetHeight * (min - p.a) / p.min + 'px'; }
-    const line = on ? (paceDemo ? 'Preview ' : 'Plan ') + hm(min) + ': ' + Math.ceil(p.b - min) + ' min left here' : min < 0 ? 'The bar starts at ' + hm(0) + ', ' + new Date(PLAN.start).toLocaleDateString('en-GB', { timeZone: 'Europe/Budapest', day: 'numeric', month: 'short' }) : 'The planned time is over';
-    const l = $('#paceLine'); if (l.textContent !== line) l.textContent = line;
-    $('#paceDemo').hidden = !!paceDemo || min > -10;
+  /* where the red line is, in planned minutes. During the planned time it follows the plan; at any other time, and in a class without a plan, it follows
+     the lesson clock, from the top of the task that was open when the clock started. It never waits and never opens a task */
+  function paceNow() {
+    const total = STEPS.length ? STEPS[STEPS.length - 1].b : 0;
+    if (PLAN) {
+      const min = (Date.now() - Date.parse(PLAN.start)) / 6e4;
+      if (paceDemo) { const d = (Date.now() - paceDemo) / 4e4 * total; if (d < total && min <= -1) return { min: d, by: 'Preview ' }; paceDemo = 0; }
+      if (min >= 0 && min < total) return { min, by: 'Plan ' };
+    }
+    if (T.started && T.stage && (!T.day || T.day === localDay())) { const m = (T.anchor || 0) + ((T.stopped || Date.now()) - T.started) / 6e4; if (m < total) return { min: m, by: 'clock' }; return { min: total, by: '' }; }
+    return { min: PLAN && Date.now() >= Date.parse(PLAN.start) ? total : -1, by: '' };
   }
-  if (PLAN) setInterval(pacePaint, 250);
+  const paceFrom = () => { const p = STEPS.find(x => x.id === T.stage); return p ? p.a : 0; };
+  function pacePaint() {
+    const nav = $('.tnav'); if (!nav) return;
+    const { min, by } = paceNow(), i = by ? STEPS.findIndex(p => min < p.b) : -1, on = i >= 0, p = STEPS[i], mark = $('#paceMark'), rows = PLAN ? $$('[data-pace]', nav) : STEPS.map(q => $('.nv[data-go="' + q.id + '"]', nav));
+    rows.forEach((x, k) => { const q = STEPS[k], f = x && $('.pf', x); if (!x) return; x.classList.toggle('pnow', k === i); if (f) f.style.height = Math.max(0, Math.min(1, (min - q.a) / q.min)) * 100 + '%'; });
+    if (mark) { mark.hidden = !on || !rows[i]; if (on && rows[i]) mark.style.top = rows[i].offsetTop + rows[i].offsetHeight * (min - p.a) / p.min + 'px'; }
+    const rl = $$('.rail .rs'), rm = $('#railMark'); rl.forEach((e, k) => { const q = STEPS[k]; $('.rf', e).style.height = Math.max(0, Math.min(1, (min - q.a) / q.min)) * 100 + '%'; e.classList.toggle('pnow', k === i); });
+    if (rm) { rm.hidden = !on || !rl[i]; if (on && rl[i]) rm.style.top = rl[i].offsetTop + rl[i].offsetHeight * (min - p.a) / p.min + 'px'; }
+    if (!PLAN) return;
+    const early = Date.now() < Date.parse(PLAN.start), line = on ? (by === 'clock' ? 'Lesson clock: ' : by + hm(min) + ': ') + Math.ceil(p.b - min) + ' min left here' : early && !T.started ? 'The bar starts at ' + hm(0) + ', ' + new Date(PLAN.start).toLocaleDateString('en-GB', { timeZone: 'Europe/Budapest', day: 'numeric', month: 'short' }) + ', or with the lesson clock' : 'The planned time is over';
+    const l = $('#paceLine'); if (l.textContent !== line) l.textContent = line;
+    $('#paceDemo').hidden = !!paceDemo || on || Date.now() > Date.parse(PLAN.start) - 6e5;
+  }
+  if (ROLE === 'teacher') setInterval(pacePaint, 250);
   // the plan's own window is told which stage is open here, so it shows the notes for that one. Same browser only; nothing goes online
   const planCh = PLAN && PLAN.page && !PANEL && window.BroadcastChannel ? new BroadcastChannel('gcu-plan:' + room) : null;
   const planSay = () => { if (planCh) planCh.postMessage({ stage: finishing ? 'finish' : viewId }); };
@@ -2019,6 +2233,7 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
       if (DONE.has(s.id)) folded += row; else nav += row;
       clock += s.min;
     }
+    if (!PLAN) nav += '<i id="paceMark" hidden></i>';
     if (PLAN) {      // finished stages wait in one card, so the list starts with today's first task
       for (; pk < PLAN.steps.length; pk++) nav += step(PLAN.steps[pk]);
       const old = UNIT.stages.filter(s => DONE.has(s.id) && s.type !== 'cover'), sent = old.filter(s => T.ended[s.id] || roster().some(k => RS[k].sub[s.id])).length, open = foldOpen || DONE.has(viewId);
@@ -2043,8 +2258,8 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
     }
     const vt = $('.vtools', dock); if (vt) { vt.innerHTML = viewAs ? '' : vTools; vt.hidden = !vTools || viewAs; }
     const online = Date.now() - rAt < 9000, navTop = ($('.tnav') || {}).scrollTop || 0;
-    const rs = PLAN ? PLAN.steps : lessonStages().map(s => ({ id: s.id, nav: s.nav, min: s.min || 5 }));      // the thin bar that stays when the list of stages is hidden
-    const railH = '<nav class="rail" aria-label="Exercises">' + rs.map(p => { const n = p.id && stageById(p.id), t = (n ? NUM[p.id] + '. ' : '') + p.nav + (PLAN ? ', ' + hm(p.a) : ''), c = 'rs' + (n && p.id === viewId ? ' cur' : '') + (n && p.id === T.stage ? ' stu' : ''), in1 = '<i class="rf"></i><b>' + (n ? NUM[p.id] : '') + '</b>'; return n ? '<button type="button" class="' + c + '" data-go="' + p.id + '" style="flex-grow:' + p.min + '" title="' + esc(t) + '" aria-label="' + esc(t) + '">' + in1 + '</button>' : '<div class="' + c + ' brk" style="flex-grow:' + p.min + '" title="' + esc(t) + '">' + in1 + '</div>'; }).join('') + '<i id="railMark" hidden></i></nav>';
+    const rs = STEPS;      // the thin bar that stays when the list of stages is hidden
+    const railH = '<nav class="rail" aria-label="Exercises">' + rs.map(p => { const n = p.id && stageById(p.id), t = (n ? NUM[p.id] + '. ' : '') + p.nav + (PLAN ? ', ' + hm(p.a) : '') + (n && p.id === T.stage ? ' (the ' + (many() ? 'students are' : 'student is') + ' here)' : ''), c = 'rs' + (n && p.id === viewId ? ' cur' : '') + (n && p.id === T.stage ? ' stu' : ''), in1 = '<i class="rf"></i><b>' + (n ? NUM[p.id] : '') + '</b>'; return n ? '<button type="button" class="' + c + '" data-go="' + p.id + '" style="flex-grow:' + p.min + '" title="' + esc(t) + '" aria-label="' + esc(t) + '">' + in1 + '</button>' : '<div class="' + c + ' brk" style="flex-grow:' + p.min + '" title="' + esc(t) + '">' + in1 + '</div>'; }).join('') + '<i id="railMark" hidden></i></nav>';
     app.innerHTML = '<div class="tgrid">' + railH + '<aside class="tnav' + (PLAN ? ' paced' : '') + '"><div class="navh">Stages <span>' + (PLAN ? PLAN.total : UNIT.stages.reduce((a, s) => a + s.min, 0)) + ' min</span></div>' + (PLAN ? '<p id="paceLine"></p>' : '') + nav + (PLAN ? '<button type="button" class="btn ghost" id="paceDemo" hidden>Show me how the bar moves (40 seconds)</button>' : '') +
       '<div class="navf"><button type="button" class="btn" id="startClock">' + (T.started ? 'Restart clock' : 'Start clock') + '</button>' + (T.started ? '<button type="button" class="btn" id="stopClock">' + (T.stopped ? 'Continue clock' : 'Stop clock') + '</button>' : '') + '<button type="button" class="btn pri" id="finish">Finish lesson</button><button type="button" class="btn ghost" id="wipe" title="Clears the stages, the marks and the answers on this computer">Clear all answers</button></div></aside>' +
       (notesOpen ? '<aside class="tnotes" id="tnotes"><div class="nh"><b>Teacher notes</b><span>Visible only to you</span><button type="button" id="notesX" title="Close the notes">\u2715</button></div><p>' + esc(st.notes || '') + '</p>' + (isGame(st) ? '<table class="pairs">' + st.pairs.map(p => '<tr><td><b>' + esc(p[0]) + '</b></td><td>' + esc(p[1]) + (p[2] ? '<br><i lang="hu">' + esc(p[2]) + '</i>' : '') + '</td></tr>').join('') + '</table>' : '') + '</aside>' : '') +
@@ -2060,7 +2275,7 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
     $('.tnav').scrollTop = navTop;
     $('#shareBtn').onclick = shareOpen; if ($('#homeBtn')) $('#homeBtn').onclick = homeOpen;
     if ($('#planBtn')) $('#planBtn').onclick = planOpen;
-    if (PLAN) { $('#foldBtn').onclick = () => { foldOpen = !(foldOpen || DONE.has(viewId)); if (!foldOpen && DONE.has(viewId)) goTo(PLAN.steps.find(p => p.id).id); else paint(); }; $('#paceDemo').onclick = () => { paceDemo = Date.now(); pacePaint(); }; pacePaint(); planSay(); }
+    if (PLAN) { $('#foldBtn').onclick = () => { foldOpen = !(foldOpen || DONE.has(viewId)); if (!foldOpen && DONE.has(viewId)) goTo(PLAN.steps.find(p => p.id).id); else paint(); }; $('#paceDemo').onclick = () => { paceDemo = Date.now(); pacePaint(); }; planSay(); } pacePaint();
     $('#notesBtn').onclick = () => { notesOpen = !notesOpen; paint(); };
     const nx = $('#notesX'); if (nx) nx.onclick = () => { notesOpen = false; paint(); };
     $('#stBack').onclick = () => { if (idx) goTo(UNIT.stages[idx - 1].id); };
@@ -2086,12 +2301,12 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
     if ($('#mirBig')) $('#mirBig').onclick = e => { mirBig = !mirBig; e.target.textContent = mirBig ? 'Fit to the window' : 'Larger'; mirrorPaint(); viewTop(); };
     $$('.shp button[data-shape]', app).forEach(x => { x.onclick = () => { mirShape = x.dataset.shape; mirrorPaint(); }; });
     $('#viewAs').onchange = e => { viewAs = e.target.checked; paint(); if (viewAs) setTimeout(viewTop, 60); };      // the whole screen of the student fits under the bar
-    $('#startClock').onclick = () => { T.started = Date.now(); T.stopped = T.finStop = 0; commit(); };
+    $('#startClock').onclick = () => { T.started = Date.now(); T.anchor = paceFrom(); T.stopped = T.finStop = 0; commit(); };
     if ($('#stopClock')) $('#stopClock').onclick = () => { const now = Date.now(); if (T.stopped) { T.started += now - T.stopped; T.stopped = 0; } else T.stopped = now; T.finStop = 0; commit(); };
     $('#finish').onclick = () => { finishing = !finishing; if (!finishing) finBack(); else if (T.started && !T.stopped) T.stopped = T.finStop = Date.now(); commit(); window.scrollTo(0, 0); };
     $$('[data-crit]', app).forEach(b => b.onclick = () => { const c = (T.crit[st.id] = T.crit[st.id] || {}), k = b.dataset.crit, v = +b.dataset.c; if (c[k] === v) delete c[k]; else c[k] = v; save('T', T); fillAll(); });
     if (finishing) finishWire();
-    $('#wipe').onclick = e => { const wb = e.currentTarget; if (PANEL) { if (!wb.dataset.sure) { wb.dataset.sure = 1; wb.textContent = 'Sure? Press again to clear everything'; setTimeout(() => { delete wb.dataset.sure; wb.textContent = 'Clear all answers'; }, 5000); return; } } else if (!confirm('Clear the stages, the marks and the answers, here and on the student\'s screen?')) return; localStorage.removeItem(LS + ':R'); localStorage.removeItem(LS + ':RS'); RS = {}; save('T', { names: T.names, stage: null, ended: {}, reopen: {}, adj: {}, tr: {}, focus: 0, video: { part: null, playing: false, t: 0, full: false, free: false }, ww: 0, wwScore: '', started: 0, wipe: Date.now(), rec: { course: (T.rec || {}).course, students: (T.rec || {}).students } }); window.addEventListener('pagehide', () => localStorage.removeItem(LS + ':RS')); location.reload(); };
+    $('#wipe').onclick = e => { const wb = e.currentTarget; if (PANEL) { if (!wb.dataset.sure) { wb.dataset.sure = 1; wb.textContent = 'Sure? Press again to clear everything'; setTimeout(() => { delete wb.dataset.sure; wb.textContent = 'Clear all answers'; }, 5000); return; } } else if (!confirm('Clear the stages, the marks and the answers, here and on the student\'s screen?')) return; localStorage.removeItem(LS + ':R'); localStorage.removeItem(LS + ':RS'); RS = {}; save('T', { names: T.names, nums: T.nums, order: T.order, stage: null, ended: {}, reopen: {}, adj: {}, tr: {}, focus: 0, video: { part: null, playing: false, t: 0, full: false, free: false }, ww: 0, wwScore: '', started: 0, wipe: Date.now(), rec: { course: (T.rec || {}).course, students: (T.rec || {}).students } }); window.addEventListener('pagehide', () => localStorage.removeItem(LS + ':RS')); location.reload(); };
     $$('[data-adj] button').forEach(b => b.onclick = () => {
       const f = b.parentElement.dataset.adj, cur = mark(st).f[f], nx = Math.max(0, Math.min(st.marksEach || 1, cur + (+b.dataset.d)));
       (T.adj[st.id] = T.adj[st.id] || {})[f] = nx; commit();
@@ -2131,6 +2346,7 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
      tapped it away, so it is not offered again. */
   const lessonStages = () => UNIT.stages.filter(s => s.type !== 'cover');
   function autoStatus1(st) {
+    if (st.type === 'cards') { const c = (T.cd || {})[st.id], u = (T.used || {})[st.id] || 0; return !c || !c.n ? 'not reached' : c.shown || u >= (st.min || 5) * 30 ? 'done' : 'started'; }
     const a = Object.values(R.ans[st.id] || {}).some(v => String(v || '').trim()), used = (T.used || {})[st.id] || 0, min = st.min || 5;      // a stage without planned minutes counts as done only when something was really done
     if (R.sub[st.id] || T.ended[st.id]) return 'done';
     if (isGame(st)) { const s = gmLive(st); return Object.keys((T.gmHist || {})[st.id] || {}).length || T.wwScore ? 'done' : s && (s.log.length || Object.keys(s.place).length) ? 'started' : 'not reached'; }
@@ -2142,7 +2358,7 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
   }
   const statusOf = st => (T.stat || {})[st.id] || autoStatus(st);
   /* The clock starts with the first task that is sent and stops with "Finish lesson" (going back to the lesson lets it run on, unless the record is saved) */
-  function clockOn() { newDay(); if (!T.started) { T.started = Date.now(); T.stopped = 0; } }
+  function clockOn() { newDay(); if (!T.started) { T.started = Date.now(); T.stopped = 0; T.anchor = paceFrom(); } }
   function finBack() { if (T.finStop && !T.closed) T.stopped = 0; T.finStop = 0; }
   /* A class can take several lessons. On a new day the page remembers how every task stood (T.base), so the record of the lesson holds
      only what was done in it, and the clock starts from 0 */
@@ -2155,7 +2371,7 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
   const recStatus = st => { const s = statusOf(st); return today(st) || s === 'skipped' ? s : s === 'done' ? 'done earlier' : 'not reached'; };
   function newDay() {
     const day = localDay(), was = T.day || (T.started ? dayOf(T.started) : T.savedAt && T.stage ? dayOf(T.savedAt) : ''); if (was === day || (was && T.started && Date.now() - T.started < 216e5)) return false;      // a lesson that runs past midnight is still one lesson
-    if (was) { T.base = { t: {}, s: {}, used: { ...T.used } }; for (const st of UNIT.stages) T.base.t[st.id] = sigT(st); for (const k of roster()) T.base.s[k] = as(k, () => Object.fromEntries(UNIT.stages.map(st => [st.id, sigS(st)]))); T.play = {}; T.pic = null; T.started = T.stopped = T.finStop = T.closed = 0; T.rec = (T.rec || {}).course === undefined ? {} : { course: T.rec.course }; }
+    if (was) { T.base = { t: {}, s: {}, used: { ...T.used } }; for (const st of UNIT.stages) T.base.t[st.id] = sigT(st); for (const k of roster()) T.base.s[k] = as(k, () => Object.fromEntries(UNIT.stages.map(st => [st.id, sigS(st)]))); T.play = {}; T.pic = null; for (const c of Object.values(T.cd || {})) c.sent = c.reveal = false; T.started = T.stopped = T.finStop = T.closed = 0; T.rec = (T.rec || {}).course === undefined ? {} : { course: T.rec.course }; }
     T.day = day; save('T', T); return true;
   }
   function stopText() {
@@ -2171,9 +2387,9 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
     const L = lessonStages(), left = L.filter(s => statusOf(s) !== 'done'), done = L.filter(s => recStatus(s) === 'done'), old = L.filter(s => recStatus(s) === 'done earlier'), rec = T.rec || {};
     const row = s => { const v = statusOf(s); return '<li class="fr ' + v.replace(' ', '') + '"><span class="fn"><b>' + NUM[s.id] + '. ' + esc(s.nav) + '</b><small>' + s.min + ' min planned' + (usedNow(s) > 0 ? ', ' + Math.max(1, Math.round(usedNow(s) / 60)) + ' used' : '') + (v === 'started' ? ', started' : '') + '</small></span><span class="fb">' +
       (v === 'done' ? '<button type="button" class="opt" data-st="' + s.id + '" data-to="started">Not finished</button>'
-        : '<button type="button" class="opt' + (v !== 'skipped' ? ' sel' : '') + '" data-st="' + s.id + '" data-to="carry">Carry over</button><button type="button" class="opt' + (v === 'skipped' ? ' sel' : '') + '" data-st="' + s.id + '" data-to="skipped">Skip</button><button type="button" class="opt" data-st="' + s.id + '" data-to="done">Was done</button>') + '</span></li>'; };
+        : '<button type="button" class="opt' + (v !== 'skipped' ? ' sel' : '') + '" data-st="' + s.id + '" data-to="carry">' + (UNIT.when_short && UNIT.when_short !== 'carry' ? 'Not finished' : 'Carry over') + '</button><button type="button" class="opt' + (v === 'skipped' ? ' sel' : '') + '" data-st="' + s.id + '" data-to="skipped">Skip</button><button type="button" class="opt" data-st="' + s.id + '" data-to="done">Was done</button>') + '</span></li>'; };
     const inp = (k, l, v, ph) => '<label>' + l + '<input data-rec="' + k + '" value="' + esc(rec[k] !== undefined ? rec[k] : v) + '" placeholder="' + esc(ph || '') + '"' + (k === 'date' ? ' type="date"' : '') + '></label>';
-    return '<section class="stage finish"><header class="sh"><div><h2>Finish lesson</h2><p class="instr">' + (left.length ? 'These stages were not finished. They are carried over to the next lesson unless you tap Skip.' : 'Every stage was finished. Nothing is carried over.') + '</p></div></header>' +
+    return '<section class="stage finish"><header class="sh"><div><h2>Finish lesson</h2><p class="instr">' + (left.length ? 'These stages were not finished. ' + ({ essential: 'The course plan saves the main speaking task for the next lesson, or sets it as homework. The other stages are left out.', writeoff: 'The course plan leaves them out.' }[UNIT.when_short] || 'They are carried over to the next lesson unless you tap Skip.') : 'Every stage was finished.' + (UNIT.when_short && UNIT.when_short !== 'carry' ? '' : ' Nothing is carried over.')) + '</p></div></header>' +
       '<ul class="flist">' + left.map(row).join('') + '</ul>' + (done.length ? '<details class="fdone" open><summary>Finished today (' + done.length + ')</summary><ul class="flist">' + done.map(row).join('') + '</ul></details>' : '') + (old.length ? '<p class="fold1">Finished in earlier lessons, so not in today\u2019s record: ' + old.map(s => NUM[s.id] + '. ' + esc(s.nav)).join('; ') + '</p>' : '') +
       '<h3>For the record</h3><div class="frec">' + inp('date', 'Date', localDay()) + inp('course', 'Course', UNIT.record || '', 'course name or code') + inp('stop', 'Where you stopped', '', stopText()) + '</div>' +
       '<p class="fnote">The lesson number comes from the course records, and attendance from your raw notes. Save the record before you type #done there, so the follow-up finds it.</p>' + (dirCan ? '<p class="fnote" id="dirLine"></p>' : '') +
@@ -2243,6 +2459,7 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
   // letters and field codes mean nothing after the lesson: write what the student really chose
   function readable(st, a) {
     const o = {};
+    if (st.type === 'cards') return cdReadable(st, a);
     if (st.type === 'two') { for (const it of st.items) if (!it.ex && parts(st, it.id).some(p => a[p])) o[it.id] = parts(st, it.id).map(p => a[p] || '').join(' \u2026 '); return o; }
     for (const [f, v] of Object.entries(a)) {
       if (st.items && (st.type === 'choice' || st.type === 'focus')) { const it = st.items.find(x => x.id === f); o[f] = v ? it.options['ABCD'.indexOf(v)] : ''; }
@@ -2297,7 +2514,7 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
   function applyPoint(root, st) {
     $$('.pointed', root).forEach(e => e.classList.remove('pointed'));
     const p = ROLE === 'teacher' ? T.point : G.point;
-    if (!p || !st || p.id !== st.id) return;
+    if (!p || !st || p.id !== st.id || st.type === 'cards') return;
     const el = ptList(root)[p.i]; if (!el) return;
     el.classList.add('pointed');
     if (ROLE === 'student' && p.at !== lastPt) { lastPt = p.at; try { el.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (e) { } }
@@ -2331,6 +2548,7 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
     if (ROLE === 'student') {
       aplPaint();
       const st = stageById(G.stage), root = $('.stage', app); if (!st || !root) return;
+      if (st.type === 'cards') { cdStudent(root, st); return; }
       if (BOARD) { fill(root, st, 'student', S.ans[st.id], G.marks[st.id], G.keys[st.id], BSH.sid || BSH.key); if (isGame(st)) gmPaint(root, st, 'student'); applyPoint(root, st); return; }
       const shown = S.sub[st.id] || G.ended[st.id];
       fill(root, st, 'student', S.ans[st.id], shown ? G.marks[st.id] : null, G.keys[st.id], S.sub[st.id] || G.ended[st.id]);
@@ -2344,6 +2562,7 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
         setTimeout(() => { if (!viewAs) applyPoint(root, st); });
         if (viewAs) { const sn = teacherSnap(); fill(root, st, 'preview', R.ans[st.id], has ? sn.marks[st.id] : null, sn.keys[st.id], true); }
         else fill(root, st, 'teacher', R.ans[st.id], mk1, keysShown(st), true); if (!viewAs) { tReveal(root, st); accPaint(root, st, mk1); }
+        if (st.type === 'cards') { cdTeacher(root, st); return; }
         const foot = $('[data-foot]', root);
         if (foot && viewAs) {
           const open = OPEN.includes(st.type), exam = EXAM.includes(st.type) && !st.keysless;
@@ -2411,7 +2630,7 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
     const ab = $('#audbar'); if (ab) { const sh = audShut(), p = $('audio', ab); ab.hidden = sh; document.body.classList.toggle('hasaud', !sh); if (sh && p && !p.paused) p.pause(); }
     const box = $('[data-apl]', app); if (!box) return; const b = $('[data-play]', box), n = $('span', box), a = $('#audbar audio'), bad = !a && !MIRROR && !AUD.id, shut = audShut();
     const t = MIRROR || a ? (a && !a.paused ? '\u275A\u275A Pause' : '\u25B6 ' + (a && a.currentTime > 0 && !a.ended ? 'Continue audio' : 'Play audio')) : bad ? 'The recording could not be loaded' : 'Loading the recording \u2026', x = shut ? 'Your teacher will start the recording soon' : a && a.duration ? mmss(a.currentTime) + ' / ' + mmss(a.duration) : '';
-    box.hidden = BOARD; if (b.textContent !== t) b.textContent = t; b.disabled = !a; b.hidden = shut; if (n.textContent !== x) n.textContent = x;
+    box.hidden = BOARD; if (b.textContent !== t) b.textContent = t; b.disabled = !a; b.hidden = shut; n.className = shut ? 'wait' : ''; if (n.textContent !== x) n.textContent = x;
   }
   document.addEventListener('click', e => { const b = e.target.closest && e.target.closest('[data-play]'), a = b && $('#audbar audio'); if (!a || audShut()) return; if (a.paused) a.play().catch(() => { }); else a.pause(); });
   function paint() { if (ROLE === 'teacher') paintTeacher(); else paintStudent(); paintStatus(); audioFor(ROLE === 'teacher' ? finishing ? null : stageById(viewId) : S.joined ? stageById(G.stage) : null); aplPaint(); }
@@ -2431,6 +2650,7 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
   // a click on a moving picture makes it big; another click makes it small again
   document.addEventListener('click', e => { const f = e.target.closest && e.target.closest('figure.art'); if (f && !pointOn) f.classList.toggle('big'); });
   $('#unitName').textContent = UNIT.title;
+  await cdKeys();
   if (S.joined && ROLE === 'student' && !MIRROR) ytLoad();
   paint(); netStart();
 })();
