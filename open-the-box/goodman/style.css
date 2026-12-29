@@ -881,3 +881,12 @@ body.dealt.student #app{max-width:none;padding:8px}body.dealt .stage{padding:0;b
 .apl span.wait{display:inline-flex;align-items:center;min-height:56px;padding:12px 28px;border-radius:99px;background:var(--coral);color:#2A0F0B;font-size:19px;line-height:1.25}
 .stu1{margin:0 0 10px;font-size:14px;color:var(--muted)}.xsay:not(.got).sel,body:not(.student) .xsay:not(.got){background:var(--pickL);color:var(--pick)}
 #news{position:fixed;left:50%;bottom:calc(var(--audH,0px) + 16px);transform:translateX(-50%);z-index:40;background:var(--pick);border-color:var(--pick);color:#fff;border-radius:99px;min-height:44px;padding:8px 20px;box-shadow:0 4px 16px rgba(0,0,0,.28)}#news.up{bottom:auto;top:calc(var(--topH,64px) + 12px)}
+
+/* 29 Dec 2026, night: the sign that says whether the lesson record is saved, and a short message in the middle of the page */
+.recsign{font:600 13px Montserrat,system-ui;border-radius:99px;padding:4px 12px;border:1px solid transparent;background:none;color:var(--muted);cursor:default;white-space:nowrap}
+.recsign[hidden]{display:none}.recsign.good{background:var(--okw);color:var(--ok)}.recsign.good:before{content:"\2713  "}
+.recsign.warn{background:#FFF3F0;border:2px solid var(--coral);color:var(--ink);cursor:pointer;white-space:normal;text-align:left}.recsign.warn:hover{background:#FFE4DD}
+#note{position:fixed;inset:0;z-index:1100;background:rgba(20,40,45,.45);display:grid;place-items:center;padding:16px}
+#note .nbox{background:#fff;color:var(--ink);border-radius:16px;padding:22px 26px;max-width:480px;font-size:17px;line-height:1.5;box-shadow:0 18px 60px rgba(0,0,0,.3)}#note h2{margin:0 0 8px}#note p{margin:0 0 14px}#note .hd{font-size:1.25em;color:var(--tealD)}
+/* the opening: speak from bullet points, rank ideas, talk without a box */
+.llab{font-weight:700;font-size:21px;margin:0 0 6px}.lhint{color:var(--muted);margin:0 0 8px}.lead-item textarea[data-bul]{line-height:1.7}.lask{margin:12px 0 0;padding-left:1.2em;display:grid;gap:6px;font-size:19px}
