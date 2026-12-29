@@ -755,9 +755,13 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
   function bodyHtml(st, mode) {
     let h = '';
     if (st.type === 'lead') {
-      h += st.items.map(it => '<div class="lead-item"><label>' + esc(it.label) + '</label>' + (it.long
-        ? '<textarea data-f="' + it.id + '" rows="3"' + (mode !== 'student' ? ' readonly' : '') + '></textarea>'
-        : '<input data-f="' + it.id + '" class="mid" autocomplete="off"' + (mode !== 'student' ? ' readonly' : '') + '><span class="key" data-k="' + it.id + '"></span>') + '</div>').join('');
+      // an item: a short answer, a tall box (long), bullet points to speak from (bullets), ideas to put in order of priority (rank: no right order,
+      // no marks) and questions to talk about without a box (ask)
+      h += st.items.map(it => '<div class="lead-item">' + (it.rank || !it.id ? '<p class="llab">' + esc(it.label) + '</p>' : '<label>' + esc(it.label) + '</label>') + (it.hint ? '<p class="lhint">' + esc(it.hint) + '</p>' : '') + (it.rank
+        ? '<ol class="ord">' + it.rank.map((x, i) => '<li><button type="button" class="ordb" data-rk="' + it.id + '" data-i="' + (i + 1) + '"' + (mode !== 'student' ? ' disabled' : '') + '><b class="ordn"></b><span>' + esc(x) + '</span></button></li>').join('') + '</ol>'
+        : !it.id ? '' : it.long || it.bullets
+        ? '<textarea data-f="' + it.id + '" rows="' + (it.bullets ? 5 : 3) + '"' + (it.bullets ? ' data-bul' + (mode === 'student' ? ' placeholder="\u2022 a few key words on each line"' : '') : '') + (mode !== 'student' ? ' readonly' : '') + '></textarea>'
+        : '<input data-f="' + it.id + '" class="mid" autocomplete="off"' + (mode !== 'student' ? ' readonly' : '') + '><span class="key" data-k="' + it.id + '"></span>') + (it.ask ? '<ul class="lask">' + it.ask.map(x => '<li>' + esc(x) + '</li>').join('') + '</ul>' : '') + '</div>').join('');
     }
     if (st.type === 'gaps' && st.layout === 'list') {
       h += '<ol class="lines">' + st.lines.map(line => {
@@ -844,6 +848,7 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
       (st.art && ANIM[st.art] ? '<figure class="art"><canvas data-art="' + esc(st.art) + '" role="img" aria-label="' + esc(st.artCaption || '') + '"></canvas>' + (st.artCaption ? '<figcaption>' + esc(st.artCaption) + '</figcaption>' : '') + '</figure>' : '') + '</header>' + (st.audio ? '<div class="apl" data-apl><button type="button" class="btn pri big" data-play>\u25B6 Play audio</button><span></span></div>' : '') + leadHtml(st) + '<div class="body">' + bodyHtml(st, mode) + '</div><div class="foot" data-foot></div><div data-tr></div></section>';
   }
   const tapping = () => MIRROR ? !!MV.tap : matchMedia('(pointer: coarse)').matches;      // "tap" on a phone or tablet, "click" on a computer
+  const rankOf = v => String(v || '').split(',').filter(Boolean);      // a ranking is kept as the numbers of the ideas, the most important first: "3,1,2"
   // put the answers, the marks and (when allowed) the key into a built stage
   function fill(root, st, mode, ans, marks, keys, locked) {
     if (!root) return;
@@ -886,6 +891,7 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
     $$('[data-kw]', root).forEach(k => { const v = keys && keys[k.dataset.kw], L = v && (Array.isArray(v) ? v[0] : v), w = L && st.options && st.options[k.dataset.kw] && st.options[k.dataset.kw]['ABCD'.indexOf(L)]; k.textContent = w ? L + ' ' + w : ''; });
     $$('[data-k]', root).forEach(k => { const v = keys && keys[k.dataset.k]; k.textContent = !v ? '' : st.type === 'lines' ? ([].concat(v)[0] === '\u2713' ? 'correct' : [].concat(v)[0]) : Array.isArray(v) ? v.join(' / ') : v; });
     $$('[data-adj]', root).forEach(a => { $('b', a).textContent = marks && marks.f[a.dataset.adj] !== undefined ? marks.f[a.dataset.adj] + '/' + (st.marksEach || 1) : '–'; });
+    $$('[data-rk]', root).forEach(b => { const n = rankOf(ans[b.dataset.rk]).indexOf(b.dataset.i) + 1; b.disabled = mode !== 'student' || !!locked; $('.ordn', b).textContent = n || ''; b.classList.toggle('sel', n > 0); b.setAttribute('aria-pressed', n > 0); });
     $$('[data-ord]', root).forEach(b => { const f = b.dataset.ord, v = ans[f] || ''; b.disabled = mode !== 'student' || !!locked; $('.ordn', b).textContent = v; b.classList.toggle('sel', !!v); b.classList.toggle('ok', !!marks && marks.f[f] > 0); b.classList.toggle('no', !!marks && marks.f[f] === 0); });
     $$('[data-was]', root).forEach(p => { const gs = goalsStage(), a = gs && (((ROLE === 'teacher' ? R.ans : S.ans) || {})[gs.id] || {})[p.dataset.was]; p.textContent = a ? 'Before the lesson: ' + RATE[a - 1] : ''; });
     $$('[data-crit]', root).forEach(b => b.classList.toggle('sel', String(((T.crit || {})[st.id] || {})[b.dataset.crit]) === b.dataset.c));
@@ -1894,6 +1900,11 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
       if (st.start && !S.ans[st.id] && !MIRROR && !BOARD) { S.ans[st.id] = { ...st.start }; save('S', S); push(0); }      // answers from an earlier lesson
       app.innerHTML = stageHtml(st, 'student'); showVideo(st.type === 'video'); window.scrollTo(0, 0);
       const stage = $('.stage', app);
+      // bullet points: every line begins with a bullet by itself
+      const bul = (t, v, at) => { t.value = v; t.setSelectionRange(at, at); t.dispatchEvent(new Event('input', { bubbles: true })); };
+      stage.addEventListener('focusin', e => { const t = e.target; if (t.dataset.bul !== undefined && !t.readOnly && !t.value) { t.value = '\u2022 '; t.setSelectionRange(2, 2); } });      // only on the screen: a click into the box is not an answer yet
+      stage.addEventListener('focusout', e => { const t = e.target; if (t.dataset.bul !== undefined && !t.readOnly && t.value && !t.value.replace(/[\s\u2022]/g, '')) bul(t, '', 0); });
+      stage.addEventListener('beforeinput', e => { const t = e.target; if (t.dataset.bul === undefined || t.readOnly || !/^insert(LineBreak|Paragraph)$/.test(e.inputType)) return; e.preventDefault(); const a = t.selectionStart, v = t.value; if (/(^|\n)\u2022 ?$/.test(v.slice(0, a))) return; bul(t, v.slice(0, a) + '\n\u2022 ' + v.slice(t.selectionEnd), a + 3); });
       stage.addEventListener('input', e => {
         const f = e.target.dataset.f; if (!f) return;
         (S.ans[st.id] = S.ans[st.id] || {})[f] = e.target.value; save('S', S); push(60); fillAll(); if (BOARD) boardFoot(st);
@@ -1931,6 +1942,8 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
         if (e.target.closest('[data-jump]')) { const q = $('.rq', stage), t = $('.pass', stage); (q.getBoundingClientRect().top > innerHeight * .6 ? q : t).scrollIntoView({ block: 'start', behavior: 'smooth' }); return; }
         const ch = e.target.closest('button[data-pick]');
         if (ch) { if (ch.disabled || S.sub[st.id] || G.ended[st.id]) return; const a2 = (S.ans[st.id] = S.ans[st.id] || {}); a2[ch.dataset.pick] = a2[ch.dataset.pick] === ch.dataset.w ? '' : ch.dataset.w; save('S', S); push(0); fillAll(); return; }
+        const rk = e.target.closest('button[data-rk]');
+        if (rk) { if (rk.disabled) return; const a4 = (S.ans[st.id] = S.ans[st.id] || {}), f = rk.dataset.rk, L = rankOf(a4[f]), i = rk.dataset.i; a4[f] = (L.includes(i) ? L.filter(x => x !== i) : [...L, i]).join(','); save('S', S); push(0); fillAll(); return; }
         const od = e.target.closest('button[data-ord]');
         if (od) {
           if (od.disabled) return; const a3 = (S.ans[st.id] = S.ans[st.id] || {}), id = od.dataset.ord;
@@ -2311,7 +2324,7 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
     $('#finish').onclick = () => { finishing = !finishing; if (!finishing) finBack(); else if (T.started && !T.stopped) T.stopped = T.finStop = Date.now(); commit(); window.scrollTo(0, 0); };
     $$('[data-crit]', app).forEach(b => b.onclick = () => { const c = (T.crit[st.id] = T.crit[st.id] || {}), k = b.dataset.crit, v = +b.dataset.c; if (c[k] === v) delete c[k]; else c[k] = v; save('T', T); fillAll(); });
     if (finishing) finishWire();
-    $('#wipe').onclick = e => { const wb = e.currentTarget; if (PANEL) { if (!wb.dataset.sure) { wb.dataset.sure = 1; wb.textContent = 'Sure? Press again to clear everything'; setTimeout(() => { delete wb.dataset.sure; wb.textContent = 'Clear all answers'; }, 5000); return; } } else if (!confirm('Clear the stages, the marks and the answers, here and on the student\'s screen?')) return; localStorage.removeItem(LS + ':R'); localStorage.removeItem(LS + ':RS'); RS = {}; save('T', { names: T.names, nums: T.nums, order: T.order, stage: null, ended: {}, reopen: {}, adj: {}, tr: {}, focus: 0, video: { part: null, playing: false, t: 0, full: false, free: false }, ww: 0, wwScore: '', started: 0, wipe: Date.now(), rec: { course: (T.rec || {}).course, students: (T.rec || {}).students } }); window.addEventListener('pagehide', () => localStorage.removeItem(LS + ':RS')); location.reload(); };
+    $('#wipe').onclick = e => { const wb = e.currentTarget; if (PANEL) { if (!wb.dataset.sure) { wb.dataset.sure = 1; wb.textContent = 'Sure? Press again to clear everything'; setTimeout(() => { delete wb.dataset.sure; wb.textContent = 'Clear all answers'; }, 5000); return; } } else if (!confirm('Clear the stages, the marks and the answers, here and on the student\'s screen?')) return; auto.off = true; localStorage.removeItem(LS + ':R'); localStorage.removeItem(LS + ':RS'); RS = {}; save('T', { names: T.names, nums: T.nums, order: T.order, stage: null, ended: {}, reopen: {}, adj: {}, tr: {}, focus: 0, video: { part: null, playing: false, t: 0, full: false, free: false }, ww: 0, wwScore: '', started: 0, day: T.day, recName: T.recName, wipe: Date.now(), rec: { course: (T.rec || {}).course, students: (T.rec || {}).students } }); window.addEventListener('pagehide', () => localStorage.removeItem(LS + ':RS')); location.reload(); };
     $$('[data-adj] button').forEach(b => b.onclick = () => {
       const f = b.parentElement.dataset.adj, cur = mark(st).f[f], nx = Math.max(0, Math.min(st.marksEach || 1, cur + (+b.dataset.d)));
       (T.adj[st.id] = T.adj[st.id] || {})[f] = nx; commit();
@@ -2376,7 +2389,7 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
   const recStatus = st => { const s = statusOf(st); return today(st) || s === 'skipped' ? s : s === 'done' ? 'done earlier' : 'not reached'; };
   function newDay() {
     const day = localDay(), was = T.day || (T.started ? dayOf(T.started) : T.savedAt && T.stage ? dayOf(T.savedAt) : ''); if (was === day || (was && T.started && Date.now() - T.started < 216e5)) return false;      // a lesson that runs past midnight is still one lesson
-    if (was) { T.base = { t: {}, s: {}, used: { ...T.used } }; for (const st of UNIT.stages) T.base.t[st.id] = sigT(st); for (const k of roster()) T.base.s[k] = as(k, () => Object.fromEntries(UNIT.stages.map(st => [st.id, sigS(st)]))); T.play = {}; T.pic = null; for (const c of Object.values(T.cd || {})) c.sent = c.reveal = false; T.started = T.stopped = T.finStop = T.closed = 0; T.rec = (T.rec || {}).course === undefined ? {} : { course: T.rec.course }; }
+    if (was) { T.base = { t: {}, s: {}, used: { ...T.used } }; for (const st of UNIT.stages) T.base.t[st.id] = sigT(st); for (const k of roster()) T.base.s[k] = as(k, () => Object.fromEntries(UNIT.stages.map(st => [st.id, sigS(st)]))); T.play = {}; T.pic = null; for (const c of Object.values(T.cd || {})) c.sent = c.reveal = false; T.started = T.stopped = T.finStop = T.closed = 0; T.recName = T.recAt = ''; T.rec = (T.rec || {}).course === undefined ? {} : { course: T.rec.course }; }
     T.day = day; save('T', T); return true;
   }
   function stopText() {
@@ -2397,14 +2410,14 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
     return '<section class="stage finish"><header class="sh"><div><h2>Finish lesson</h2><p class="instr">' + (left.length ? 'These stages were not finished. ' + ({ essential: 'The course plan saves the main speaking task for the next lesson, or sets it as homework. The other stages are left out.', writeoff: 'The course plan leaves them out.' }[UNIT.when_short] || 'They are carried over to the next lesson unless you tap Skip.') : 'Every stage was finished.' + (UNIT.when_short && UNIT.when_short !== 'carry' ? '' : ' Nothing is carried over.')) + '</p></div></header>' +
       '<ul class="flist">' + left.map(row).join('') + '</ul>' + (done.length ? '<details class="fdone" open><summary>Finished today (' + done.length + ')</summary><ul class="flist">' + done.map(row).join('') + '</ul></details>' : '') + (old.length ? '<p class="fold1">Finished in earlier lessons, so not in today\u2019s record: ' + old.map(s => NUM[s.id] + '. ' + esc(s.nav)).join('; ') + '</p>' : '') +
       '<h3>For the record</h3><div class="frec">' + inp('date', 'Date', localDay()) + inp('course', 'Course', UNIT.record || '', 'course name or code') + inp('stop', 'Where you stopped', '', stopText()) + '</div>' +
-      '<p class="fnote">The lesson number comes from the course records, and attendance from your raw notes. Save the record before you type #done there, so the follow-up finds it.</p>' + (dirCan ? '<p class="fnote" id="dirLine"></p>' : '') +
+      '<p class="fnote">The lesson number comes from the course records, and attendance from your raw notes. Press \u201cSave lesson record\u201d, then type #done in your raw notes.</p>' + (dirCan ? '<p class="fnote" id="dirLine"></p>' : '') +
       '<div class="foot"><button type="button" class="btn pri big" id="saveRes">Save lesson record</button><button type="button" class="btn" id="finBack">Back to lesson</button><span id="fmsg" role="status"></span></div></section>';
   }
   function finishWire() {
     $$('[data-st]', app).forEach(b => b.onclick = () => { const id = b.dataset.st, to = b.dataset.to; if (to === 'carry') { const st = stageById(id); delete T.stat[id]; if (autoStatus(st) === 'done') T.stat[id] = 'started'; } else T.stat[id] = to; commit(); });
     $$('[data-rec]', app).forEach(i => i.oninput = () => { T.rec[i.dataset.rec] = i.value; save('T', T); });
     $('#finBack').onclick = () => { finishing = false; finBack(); commit(); };
-    $('#saveRes').onclick = async e => { const b = e.currentTarget, dl1 = b.dataset.dl; b.disabled = true; if (dirCan && !dirH && !dl1 && !await dirPick()) { b.disabled = false; b.dataset.dl = 1; b.textContent = 'Save to Downloads'; $('#fmsg').textContent = 'Nothing is saved yet: no folder was chosen.'; return; } const m = await saveResults(); T.closed = Date.now(); T.finStop = 0; save('T', T); if ($('#fmsg')) { $('#fmsg').textContent = m + (T.rec.course || UNIT.record ? '' : ' Not filled in: the course.'); $('#saveRes').disabled = false; $('#saveRes').textContent = 'Save lesson record'; delete $('#saveRes').dataset.dl; } dirSay(/could not be reached/.test(m) ? 'The folder could not be reached, so this record went to Downloads.' : ''); };
+    $('#saveRes').onclick = async e => { const b = e.currentTarget, dl1 = b.dataset.dl; b.disabled = true; if (dirCan && !dirH && !dl1 && !await dirPick()) { b.disabled = false; b.dataset.dl = 1; b.textContent = 'Save to Downloads'; $('#fmsg').textContent = 'Nothing is saved yet: no folder was chosen.'; return; } const m = await saveResults(); T.closed = Date.now(); T.finStop = 0; save('T', T); if ($('#fmsg')) { $('#fmsg').textContent = m + (T.rec.course || UNIT.record ? '' : ' Not filled in: the course.'); $('#saveRes').disabled = false; $('#saveRes').textContent = 'Save lesson record'; delete $('#saveRes').dataset.dl; } dirSay(/could not be reached/.test(m) ? 'The folder could not be reached, so this record went to Downloads.' : ''); autoPaint(); if (!UNIT.sample) doneNote(m); };
     dirSay();
   }
   // a group: one record for the lesson; every answer carries the student's name, so the follow-up reads it like any other
@@ -2426,7 +2439,7 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
   function buildRecord1() {
     const rec = T.rec || {}, gs = goalsStage(), ck = UNIT.stages.find(x => x.type === 'check'), rate = (st, g) => +((R.ans[(st || {}).id] || {})[g] || 0) || null;
     const seen = lessonStages().filter(s => recStatus(s) === 'done' || recStatus(s) === 'started'), course = rec.course !== undefined ? rec.course : UNIT.record || '';
-    const out = { id: UNIT.id, unit: UNIT.title, record: UNIT.record || '', savedAt: new Date().toISOString(), course: UNIT.code && course === UNIT.record ? UNIT.code : course, courseName: course, date: rec.date || localDay(), lessons: '', students: [], stop: rec.stop || stopText(),
+    const out = { id: UNIT.id, unit: UNIT.title, record: UNIT.record || '', savedAt: new Date().toISOString(), final: true, course: UNIT.code && course === UNIT.record ? UNIT.code : course, courseName: course, date: rec.date || localDay(), lessons: '', students: [], stop: rec.stop || stopText(),
       sample: !!UNIT.sample, level: UNIT.level, minutesPlanned: UNIT.minutes, homework: ck && seen.includes(ck) ? ck.homework || '' : '', goals: (UNIT.goals || []).map(g => ({ id: g.id, goal: g.text, cefr: g.cefr || '', before: rate(gs, g.id), after: rate(ck, g.id), teacher: ck && T.crit[ck.id] && T.crit[ck.id][g.id] !== undefined ? CAN[T.crit[ck.id][g.id]] : '' })), leftOut: UNIT.leftOut || [], wordwallScore: T.wwScore || '', stages: [] };
     const lines = ['# ' + UNIT.title + ' – lesson record' + (UNIT.sample ? ' (sample lesson)' : ''), '', 'Course: ' + (course || '(not filled in)') + (out.course !== course ? ' (' + out.course + ')' : '') + ' · Date: ' + out.date, 'Stopped: ' + out.stop, ''];
     const list = (h, v) => { const x = lessonStages().filter(s => v.includes(recStatus(s))); if (x.length) lines.push(h + ': ' + x.map(s => s.nav).join('; ')); };
@@ -2472,6 +2485,7 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
       else if (st.type === 'goals' || st.type === 'check') { const g = (UNIT.goals || []).find(x => x.id === f); if (g) o[g.text] = v ? RATE[v - 1] : ''; else o[f] = v; }
       else if (st.type === 'task') { const t = st.table, mm = t && f.match(new RegExp('^' + t.id + '(\\d)([abc])$')); if (mm) o['Risk ' + mm[1] + ', ' + t.head['abc'.indexOf(mm[2])]] = v; else if (st.choose && f === st.choose.id) o[st.choose.label] = v ? st.choose.options['ABCD'.indexOf(v)] : ''; else o[f] = v; }
       else if (st.type === 'order') { const it = st.items.find(x => x.id === f); if (v) o[it ? it.text : f] = v; }
+      else if (st.type === 'lead') { const it = st.items.find(x => x.id === f); if (it && it.rank) { if (v) o[f] = rankOf(v).map((x, i) => (i + 1) + '. ' + it.rank[x - 1]).join('; '); } else o[f] = it && it.bullets ? String(v || '').split('\n').map(x => x.replace(/^\s*\u2022\s*/, '').trim()).filter(Boolean).join('; ') : v; }
       else o[f] = v;
     }
     // what a letter stands for: the question or the label the student saw
@@ -2482,9 +2496,9 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
   const readableKey = st => { const o = {}; for (const [f, acc] of Object.entries(st.keys)) { if (st.type === 'order') { o[st.items.find(x => x.id === f).text] = acc; continue; } if (st.type === 'bank') { o[f] = acc.map(L => L + ') ' + (st.bank.find(b => b[0] === L) || [])[1]); continue; } const it = (st.type === 'choice' || st.type === 'focus') && st.items.find(x => x.id === f); o[f] = it ? acc.map(l => it.options['ABCD'.indexOf(l)]) : acc; } return o; };
   /* the course folder on the teacher's computer (Google Drive for desktop), chosen once in this browser. The record is written straight into it;
      without it, or when it can't be reached, the record is downloaded as before. UNIT.folder = the course's own folder inside the chosen one */
-  const dirCan = ROLE === 'teacher' && !PANEL && !!window.showDirectoryPicker && !!window.indexedDB, dirKey = UNIT.folder ? 'courses' : room; let dirH = null;
+  const dirAuto = ROLE === 'teacher' && !!window.showDirectoryPicker && !!window.indexedDB, dirCan = dirAuto && !PANEL, dirKey = UNIT.folder ? 'courses' : room; let dirH = null;
   const idb = (mode, fn) => new Promise((ok, no) => { const q = indexedDB.open('gcu-folder', 1); q.onupgradeneeded = () => q.result.createObjectStore('h'); q.onerror = () => no(q.error); q.onsuccess = () => { const x = q.result.transaction('h', mode), r = fn(x.objectStore('h')); x.oncomplete = () => { q.result.close(); ok(r.result); }; x.onerror = x.onabort = () => { q.result.close(); no(x.error); }; }; });
-  if (dirCan) idb('readonly', o => o.get(dirKey)).then(h => { dirH = h || null; dirSay(); }).catch(() => { });
+  if (dirAuto) idb('readonly', o => o.get(dirKey)).then(h => { dirH = h || null; auto.known = true; dirSay(); autoTick(true); }).catch(() => { auto.known = true; });
   const dirIn = h => UNIT.folder && h.name !== UNIT.folder ? h.getDirectoryHandle(UNIT.folder) : h;
   const dirName = () => UNIT.folder && dirH.name !== UNIT.folder ? dirH.name + ' \u203a ' + UNIT.folder : dirH.name;
   async function dirPick() {      // true: a folder was chosen, and it is the right one
@@ -2500,14 +2514,98 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
   }
   async function dirSave(name, text) {
     if (!dirH || (await dirH.requestPermission({ mode: 'readwrite' })) !== 'granted') return false;
-    const f = await (await dirIn(dirH)).getFileHandle(name, { create: true }), w = await f.createWritable(); await w.write(text); await w.close(); return true;
+    await dirPut(await dirIn(dirH), name, text); return true;
+  }
+  async function dirPut(d, name, text) { const w = await (await d.getFileHandle(name, { create: true })).createWritable(); await w.write(text); await w.close(); }
+  /* One file per lesson. It keeps the name it got first, so a date or course corrected later never makes a second file.
+     The page writes it by itself while the lesson goes on ("final": false); "Save lesson record" makes it the final one.
+     Nothing is written before a student's first answer of the day (or a "Where you stopped"), so preparing a class leaves no file.
+     A fuller file that this page didn't write (another computer, answers cleared) is never lost: the page doesn't write over it by itself, and
+     "Save lesson record" keeps it beside the new one */
+  const recJson = t => { try { return JSON.parse(t.match(/```json\s*(\{[\s\S]*\})\s*```/)[1]); } catch (e) { return null; } };
+  const recWeight = o => ((o || {}).stages || []).reduce((n, s) => n + Object.values(s.answers || {}).filter(v => String(v == null ? '' : v).trim()).length + (s.game ? (s.game.rounds || []).reduce((m, x) => m + 1 + (x.answers || []).length, 0) + (((s.game.unfinished || {}).answers || []).length) : 0), 0);
+  const recWork = () => { const b = (T.base || {}).s || {}; return !!String((T.rec || {}).stop || '').trim() || roster().some(k => as(k, () => UNIT.stages.some(st => sigS(st) !== ((b[k] || {})[st.id] || SIG0)))); };
+  function recText(final) {
+    const { out, lines } = buildRecord(); out.final = final;
+    if (!T.recName) T.recName = [out.courseName, out.date, UNIT.title].filter(Boolean).join(' ').replace(/[\\/:*?"<>|]/g, '-') + ' – Unit answers.md';
+    if (!final) lines.splice(1, 0, '', 'Saved by the page during the lesson, ' + clock5(Date.now()) + '. The lesson was not closed with \u201cSave lesson record\u201d yet.');
+    lines.push('## Data for the follow-up (JSON)', '', '```json', JSON.stringify(out, null, 1), '```', '');
+    return { out, text: lines.join('\n'), name: T.recName };
+  }
+  const clock5 = t => { const d = new Date(t); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); };
+  // the file that is there now, when it holds more than the new one and isn't this page's own last one
+  async function fuller(d, name, out) {
+    let t; try { t = await (await (await d.getFileHandle(name)).getFile()).text(); } catch (e) { if (e.name === 'NotFoundError') return null; throw e; }
+    const o = recJson(t); return o && o.savedAt !== T.recAt && recWeight(o) > recWeight(out) ? t : null;
+  }
+  const auto = { st: '', at: 0, sig: '', busy: null };      // st: '' ready, ok, folder, ask, less, err
+  const recSig = o => hash(JSON.stringify({ ...o, savedAt: 0, final: 0, stages: o.stages.map(x => ({ ...x, minUsed: 0 })) }));
+  const autoSt = () => !dirAuto ? 'none' : !dirH && auto.known ? 'folder' : auto.st;
+  async function autoSave() {
+    if (!dirAuto || auto.busy || auto.off) return;
+    if (!dirH) { auto.st = 'folder'; autoPaint(); return; }
+    let go; auto.busy = new Promise(ok => { go = ok; });
+    try {
+      if ((await dirH.queryPermission({ mode: 'readwrite' })) !== 'granted') { auto.st = 'ask'; return; }
+      if (['folder', 'ask'].includes(auto.st)) auto.st = '';
+      if (passive || waiting) return;
+      if (!T.started || T.day !== localDay() || !recWork()) { if (auto.st !== 'err') auto.st = ''; return; }
+      const r = recText(!!T.closed), sig = recSig(r.out); if (sig === auto.sig && auto.st === 'ok') return;
+      const d = await dirIn(dirH); if (await fuller(d, r.name, r.out)) { auto.st = 'less'; return; }
+      if (auto.off) return; await dirPut(d, r.name, r.text); if (auto.off) return; auto.sig = sig; auto.at = Date.now(); auto.st = 'ok'; T.recAt = r.out.savedAt; save('T', T);
+    } catch (e) { auto.st = 'err'; } finally { auto.busy = null; go(); autoPaint(); }
+  }
+  // every five seconds: is it time? At most one file a minute, the first one at once
+  function autoTick(now) { if (ROLE !== 'teacher') return; if (now || auto.st !== 'ok' || Date.now() - auto.at > 55000) autoSave(); autoPaint(); }
+  function autoPaint() {      // the sign beside the clock: green only when the record really is in the folder
+    const net = $('#net'); if (!net || ROLE !== 'teacher') return; let b = $('#recSign');
+    if (!b) { b = document.createElement('button'); b.type = 'button'; b.id = 'recSign'; ($('#clock') || net).before(b); b.onclick = autoFix; }
+    const st = passive ? '' : autoSt(), done = T.closed && st === 'ok';
+    const [cls, tx, tip] = passive ? ['', '', ''] : {
+      '': ['idle', 'Record saves by itself', 'It starts with the first answer. Folder: ' + (dirH ? dirName() : '')],
+      ok: ['good', (done ? 'Lesson record saved ' : 'Record saved ') + clock5(auto.at), 'In ' + (dirH ? dirName() : '') + (done ? '' : '. The page saves it again whenever something changes')],
+      folder: ['warn', PANEL ? 'Record not saved: choose the folder on the teacher page' : 'Record not saved: choose folder', 'The page can\u2019t save the lesson record by itself until you choose the folder'],
+      ask: ['warn', PANEL ? 'Record not saved: allow it on the teacher page' : 'Record not saved: click to allow', 'Chrome asks for the folder again. Click, then choose Allow'],
+      less: ['warn', 'Record not saved: click to see why', 'Today\u2019s file in the folder has more answers than this page'],
+      err: ['warn', 'Record not saved: try again', 'The folder could not be reached. Is Google Drive running?'],
+      none: ['warn', 'Record: save it at the end', 'This browser can\u2019t save by itself. Use Chrome on the computer, or press \u201cSave lesson record\u201d at the end']
+    }[st];
+    b.hidden = !tx; b.className = 'recsign ' + cls; if (b.textContent !== tx) b.textContent = tx; b.title = tip;
+  }
+  async function autoFix() {
+    const st = autoSt();
+    if (!dirAuto) return recNote('This browser can\u2019t save by itself', '<p>At the end of the lesson, press <b>Finish lesson</b>, then <b>Save lesson record</b>. In Chrome on the computer the page saves the record by itself.</p>');
+    if (PANEL && (st === 'folder' || st === 'ask')) return;
+    if (st === 'folder') await dirPick();
+    else if (st === 'ask') { try { await dirH.requestPermission({ mode: 'readwrite' }); } catch (e) { } }
+    else if (st === 'less') return recNote('Today\u2019s file has more answers than this page', '<p>The page didn\u2019t write over it. This happens after \u201cClear all answers\u201d, or when the lesson began on another computer.</p><p>If this page has the right answers, press <b>Finish lesson</b>, then <b>Save lesson record</b>. The older file is kept beside the new one.</p>');
+    if (auto.busy) await auto.busy; auto.sig = ''; await autoSave();
+  }
+  function recNote(title, html, then) {      // a short message in the middle of the page
+    const old = $('#note'); if (old) old.remove();
+    const w = document.createElement('div'); w.id = 'note'; w.innerHTML = '<div class="nbox" role="dialog" aria-modal="true" aria-labelledby="noteT"><h2 id="noteT">' + esc(title) + '</h2>' + html + '<button type="button" class="btn pri big" id="noteOk">OK</button></div>';
+    const close = () => { w.remove(); document.removeEventListener('keydown', key, true); if (then) then(); }, key = e => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
+    document.body.appendChild(w); document.addEventListener('keydown', key, true); $('#noteOk', w).onclick = close; $('#noteOk', w).focus();
   }
   async function saveResults() {
-    const { out, lines } = buildRecord();
-    lines.push('## Data for the follow-up (JSON)', '', '```json', JSON.stringify(out, null, 1), '```', '');
-    const name = [out.courseName, out.date, UNIT.title].filter(Boolean).join(' ').replace(/[\\/:*?"<>|]/g, '-') + ' – Unit answers.md', text = lines.join('\n');
-    try { if (await dirSave(name, text)) return '\u2713 Saved in ' + dirName() + '.'; } catch (e) { }
+    if (auto.busy) await auto.busy; const { out, text, name } = recText(true);
+    try {
+      if (dirH && (await dirH.requestPermission({ mode: 'readwrite' })) === 'granted') {
+        const d = await dirIn(dirH), was = await fuller(d, name, out); let kept = '';
+        if (was) { kept = name.replace(' – Unit answers.md', '') + ' – earlier copy ' + clock5(Date.now()).replace(':', '.') + '.md'; await dirPut(d, kept, was); }
+        if (await dirSave(name, text)) {
+          T.recAt = out.savedAt; auto.sig = recSig(out); auto.at = Date.now(); auto.st = 'ok'; save('T', T);
+          return '\u2713 Saved in ' + dirName() + '.' + (kept ? ' The file that was there had more answers, so it is kept too, as \u201c' + kept + '\u201d.' : '');
+        }
+      }
+    } catch (e) { }
+    if (dirAuto) auto.st = dirH ? 'err' : 'folder';
     dl(name, text, 'text/markdown'); return (dirH ? 'The folder could not be reached. ' : '') + 'Saved to your downloads.';
+  }
+  // a lesson ends with #done in the raw notes: say so at the moment it is due
+  function doneNote(m) {
+    if (!/^\u2713/.test(m)) return recNote('The record is in your Downloads', '<p>The follow-up can\u2019t find it there. ' + (dirCan ? 'Press <b>Choose folder</b> on this page, then <b>Save lesson record</b> again' : 'Move it to the course folder') + ' before you type <b>#done</b>.</p>');
+    recNote('Lesson record saved', '<p>Now type <b class="hd">#done</b> in your raw notes, if you haven\u2019t yet. That starts the follow-up.</p>');
   }
   function dl(name, text, type) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; document.body.appendChild(a); a.click(); a.remove(); }
 
@@ -2538,6 +2636,8 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
 
   // the time spent on each stage: counted while the lesson clock runs and this page leads
   if (ROLE === 'teacher') setInterval(() => { if (!T.started || T.stopped || !T.stage || passive || finishing || T.closed) return; T.used[T.stage] = (T.used[T.stage] || 0) + 1; if (T.used[T.stage] % 5 === 0) save('T', T); }, 1000);
+
+  if (ROLE === 'teacher') { setInterval(() => autoTick(), 5000); document.addEventListener('visibilitychange', () => { if (document.hidden) autoTick(true); }); }
 
   if (ROLE === 'teacher') document.addEventListener('keydown', e => {
     if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
