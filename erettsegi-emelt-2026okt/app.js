@@ -708,11 +708,12 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
     }), 0, 0, w, h);
     const hot = W.ph === 'open' || W.ph === 'end'; for (let i = 0; i < (hot ? 34 : 0); i++) { const x = (i * .618 % 1) * w + 16 * Math.sin(t * .4 + i), y = h - drift(i, t, (hot ? 46 : 11) + i % 5 * 5, h + 60) + 30; c.fillStyle = i % 4 === 1 || i % 4 === 2 ? 'rgba(255,120,130,' + (hot ? .5 : .2) + ')' : 'rgba(255,232,180,' + (hot ? .45 : .17) + ')'; suit(c, i % 4, x, y, .7 + i % 3 * .35, Math.sin(t * .7 + i) * .5); }
   };
-  ANIM.fxcover = (c, w, h, t) => {       // slow motes of gold and turquoise light
+  ANIM.fxcover = (c, w, h, t) => {       // slow motes of light: gold and turquoise, or the colours and the number that suit the cover's photo
+    const mo = (coverStage() || {}).motes, rgb = mo && mo.colors.map(x => [1, 3, 5].map(k => parseInt(x.slice(k, k + 2), 16)).join() + ',');
     c.clearRect(0, 0, w, h); c.globalCompositeOperation = 'lighter';
-    for (let i = 0; i < 44; i++) {
-      const x = drift(i, t, 5 + i % 5 * 3, w + 40) - 20, y = h - drift(i * 7 + 3, t, 3 + i % 4 * 2.5, h + 40) + 20, r = 1.2 + (i % 4) * .8, al = .18 + .5 * Math.pow(Math.abs(Math.sin(t * (.4 + i % 5 * .13) + i * 1.9)), 2);
-      const g = c.createRadialGradient(x, y, 0, x, y, r * 4); g.addColorStop(0, (i % 3 ? 'rgba(255,214,130,' : 'rgba(140,235,240,') + al + ')'); g.addColorStop(1, 'rgba(255,255,255,0)'); c.fillStyle = g; c.beginPath(); c.arc(x, y, r * 4, 0, TAU); c.fill();
+    for (let i = 0; i < (mo && mo.n || 44); i++) {
+      const x = drift(i, t, 5 + i % 5 * 3, w + 40) - 20, y = h - drift(i * 7 + 3, t, 3 + i % 4 * 2.5, h + 40) + 20, r = (1.2 + (i % 4) * .8) * (mo && mo.size || 1), al = (mo ? .3 : .18) + .5 * Math.pow(Math.abs(Math.sin(t * (.4 + i % 5 * .13) + i * 1.9)), 2);
+      const g = c.createRadialGradient(x, y, 0, x, y, r * 4); g.addColorStop(0, 'rgba(' + (rgb ? rgb[i % rgb.length] : i % 3 ? '255,214,130,' : '140,235,240,') + al + ')'); g.addColorStop(1, rgb ? 'rgba(' + rgb[i % rgb.length] + '0)' : 'rgba(255,255,255,0)'); c.fillStyle = g; c.beginPath(); c.arc(x, y, r * 4, 0, TAU); c.fill();
     }
     c.globalCompositeOperation = 'source-over';
   };
@@ -838,8 +839,9 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
   }
   const coverStage = () => UNIT.stages.find(x => x.type === 'cover');
   function coverHtml(cv, extra) {       // the front cover of the Unit: painted picture, moving light, the title set by the page
-    return '<div class="cvr">' + (cv.img ? '<div class="cvimg" style="background-image:url(\'' + esc(cv.img) + '\')"></div>' : '') + '<canvas class="cvfx" data-art="' + esc(ANIM[cv.fx] ? cv.fx : 'fxcover') + '" aria-hidden="true"></canvas>' +
-      '<div class="cvtxt"><p class="cvk">' + (UNIT.sample ? 'Sample lesson \u00b7 ' : '') + esc(UNIT.level) + ' \u00b7 ' + UNIT.minutes + ' minutes</p><h1>' + esc(UNIT.title) + '</h1><p class="cvs">' + esc(UNIT.subtitle) + '</p>' + (extra || '') + '</div>' + (ICON ? '<img class="cvlogo" src="' + ICON + '" alt="">' : '') + '</div>';
+    return '<div class="cvr' + (cv.credit ? ' cvphoto' : '') + '">' + (cv.img ? '<div class="cvimg" style="background-image:url(\'' + esc(cv.img) + '\')"></div>' : '') + '<canvas class="cvfx" data-art="' + esc(ANIM[cv.fx] ? cv.fx : 'fxcover') + '" aria-hidden="true"></canvas>' +
+      '<div class="cvtxt"><p class="cvk">' + (UNIT.sample ? 'Sample lesson \u00b7 ' : '') + esc(UNIT.level) + ' \u00b7 ' + UNIT.minutes + ' minutes</p><h1>' + esc(UNIT.title) + '</h1><p class="cvs">' + esc(UNIT.subtitle) + '</p>' + (extra || '') + '</div>' + (ICON ? '<img class="cvlogo" src="' + ICON + '" alt="">' : '') +
+      (cv.credit ? '<p class="cvcr">' + esc(cv.credit) + ' <a target="_blank" rel="noopener" href="' + esc(cv.source) + '">' + esc(cv.sourceName) + '</a>, ' + (cv.licenceUrl ? '<a target="_blank" rel="noopener" href="' + esc(cv.licenceUrl) + '">' + esc(cv.licence) + '</a>' : esc(cv.licence)) + '</p>' : '') + '</div>';
   }
   // a short start before the task: a picture and a few questions to talk about. Everyone sees it
   function leadHtml(st) {
