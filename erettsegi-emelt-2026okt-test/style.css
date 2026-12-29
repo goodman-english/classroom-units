@@ -888,3 +888,5 @@ body.dealt.student #app{max-width:none;padding:8px}body.dealt .stage{padding:0;b
 .recsign.warn{background:#FFF3F0;border:2px solid var(--coral);color:var(--ink);cursor:pointer;white-space:normal;text-align:left}.recsign.warn:hover{background:#FFE4DD}
 #note{position:fixed;inset:0;z-index:1100;background:rgba(20,40,45,.45);display:grid;place-items:center;padding:16px}
 #note .nbox{background:#fff;color:var(--ink);border-radius:16px;padding:22px 26px;max-width:480px;font-size:17px;line-height:1.5;box-shadow:0 18px 60px rgba(0,0,0,.3)}#note h2{margin:0 0 8px}#note p{margin:0 0 14px}#note .hd{font-size:1.25em;color:var(--tealD)}
+/* the opening: speak from bullet points, rank ideas, talk without a box */
+.llab{font-weight:700;font-size:21px;margin:0 0 6px}.lhint{color:var(--muted);margin:0 0 8px}.lead-item textarea[data-bul]{line-height:1.7}.lask{margin:12px 0 0;padding-left:1.2em;display:grid;gap:6px;font-size:19px}
