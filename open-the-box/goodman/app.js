@@ -103,6 +103,9 @@
   // the lesson plan (teacher only): the steps of today's lesson with their planned minutes. Stages before the first of them are finished work
   const PLAN = ROLE === 'teacher' && UNIT.plan || null, DONE = new Set();
   if (PLAN) { let at = 0; for (const p of PLAN.steps) { p.a = at; at += p.min; p.b = at; if (p.id) p.nav = stageById(p.id).nav; } PLAN.total = at; const first = PLAN.steps.find(p => p.id).id; for (const s of UNIT.stages) { if (s.id === first) break; DONE.add(s.id); } }
+  // the steps the red line moves through: the lesson plan's, or simply the tasks with their planned minutes
+  const STEPS = ROLE !== 'teacher' ? [] : PLAN ? PLAN.steps : UNIT.stages.filter(s => s.type !== 'cover').map(s => ({ id: s.id, nav: s.nav, min: s.min || 5 }));
+  if (!PLAN) { let at = 0; for (const p of STEPS) { p.a = at; at += p.min; p.b = at; } }
   const firstView = () => T.stage && stageById(T.stage) && !DONE.has(T.stage) ? T.stage : PLAN ? PLAN.steps.find(p => p.id).id : UNIT.stages[0].id;
   let viewId = firstView();   // teacher: stage on the teacher's screen
   let viewAs = false;                           // teacher: "see it as the student does"
@@ -110,7 +113,9 @@
   /* ---------- teacher: several students ---------- */
   const roster = () => Object.keys(RS).filter(k => !T.gone[k] && (RS[k].joined || Object.keys(RS[k].ans || {}).length)).sort((x, y) => (T.order.indexOf(x) + 1 || 999) - (T.order.indexOf(y) + 1 || 999));
   const onl = k => Date.now() - (AT[k] || 0) < 9000;
-  const nameOf = k => T.names[k] || (RS[k] || {}).name || (roster().length > 1 ? 'Student ' + (roster().indexOf(k) + 1) : 'Student');
+  const nameOf = k => T.names[k] || (RS[k] || {}).name || (roster().length > 1 ? 'Student ' + ((T.nums || {})[k] || roster().indexOf(k) + 1) : 'Student');
+  // a student without a name keeps the same number, also after "Clear all answers" or when somebody else is taken off the list
+  function numFor(sid) { const N = T.nums = T.nums || {}, used = Object.keys(RS).filter(k => k !== sid && !T.gone[k]).map(k => N[k]); if (N[sid] && !used.includes(N[sid])) return; let n = 1; while (used.includes(n)) n++; N[sid] = n; }
   const many = () => cur === '*' || roster().length > 1;
   const allR = () => { const L = roster(); return { ...blank(), joined: true, ver: VER, view: T.stage, at: Math.max(0, ...L.map(k => RS[k].at || 0)) }; };
   function use(sid) { cur = sid; if (sid === '*') { R = allR(); rAt = Math.max(0, ...roster().map(k => AT[k] || 0)); T.P['*'] = P0(); } else { R = RS[sid] || blank(); rAt = AT[sid] || 0; } }
@@ -301,7 +306,7 @@
         }
         const c = v ? hue(x === undefined ? undefined : x > 0) : ''; return c + '">' + esc(say(f, v || '')) + (c === 'no' ? accHtml(st, f, v) : '');
       };
-      return '<table class="gtab' + (L.length > 4 ? ' lots' : '') + '"><thead><tr><th></th><th>Key</th>' + L.map(k => '<th>' + head(k) + '</th>').join('') + '</tr></thead><tbody>' + Object.entries(st.keys).map(([f, acc]) => '<tr><td class="n1">' + esc((st.items || []).find(x => x.id === f && st.type === 'order') ? st.items.find(x => x.id === f).text : f) + '</td><td class="gkey">' + (T.ended[st.id] || SH.s.has(f) ? esc(say(f, acc[0])) : '<button type="button" class="gshow" data-gkey="' + esc(f) + '">Show</button>') + '</td>' +
+      return '<table class="gtab' + (L.length > 4 ? ' lots' : '') + '"><thead><tr><th></th><th>Key</th>' + L.map(k => '<th>' + head(k) + '</th>').join('') + '</tr></thead><tbody>' + Object.entries(st.keys).map(([f, acc]) => '<tr data-row="' + esc(f) + '"><td class="n1">' + esc((st.items || []).find(x => x.id === f && st.type === 'order') ? st.items.find(x => x.id === f).text : f) + '</td><td class="gkey">' + (T.ended[st.id] || SH.s.has(f) ? esc(say(f, acc[0])) : '<button type="button" class="gshow" data-gkey="' + esc(f) + '">Show</button>') + '</td>' +
         L.map((k, i) => '<td class="' + cell(k, i, f, acc) + '</td>').join('') + '</tr>').join('') + '</tbody></table>';
     }
     return '<ul class="glist">' + L.map(k => {
@@ -315,6 +320,7 @@
   function barHtml() {      // the students, and what is on the shared page
     const L = roster(), st = stageById(T.stage), w = shown(), on = boardOn(); let h = '';
     if (L.length > 1) h += '<div class="stus" role="group" aria-label="Students"><button type="button" class="chip' + (cur === '*' ? ' on' : '') + '" data-stu="*">Everyone</button>' + L.map(k => '<button type="button" class="chip' + (cur === k ? ' on' : '') + '" data-stu="' + esc(k) + '"><i class="dot' + (onl(k) ? ' on' : '') + '"></i>' + esc(nameOf(k)) + (st && RS[k].sub[st.id] ? ' \u2713' : '') + '</button>').join('') + (cur !== '*' && !onl(cur) ? '<button type="button" class="chip out" id="stuOut" title="Takes this student off the list. If the page is opened again, the student comes back.">Remove ' + esc(nameOf(cur)) + '</button>' : '') + (cur !== '*' && !RS[cur].name ? '<input id="stuName" maxlength="24" placeholder="Name this student" value="' + esc(T.names[cur] || '') + '">' : '') + '</div>';
+    if (L.length === 1 && !PANEL) h += '<p class="stu1">When a second student joins, a table with everybody\u2019s answers appears here.</p>';
     if (on || PANEL) {
       const play = st && isGame(st), vid = st && st.type === 'video', can = on && st && hasAns(st) && !play;
       h += '<div class="brd' + (w.sid || w.key ? ' live' : '') + '"><b>Shared page:</b> ' + (!on ? '<span class="off">not open</span>' : '<span>' + (!st ? 'cover' : play ? 'a short message (the game is on the students\u2019 own pages)' : vid ? 'the video, with sound' : st.type === 'cards' ? (cdOf(st).reveal ? 'the revealed cards' : 'the title and the time, no card') : w.sid || w.key ? 'shows ' + [w.sid ? esc(nameOf(w.sid)) + '\u2019s work' : '', w.key ? 'the answers' : ''].filter(Boolean).join(' and ') : 'only the task') + '</span>') +
@@ -388,6 +394,27 @@
     let bk = $('.mback', m); if (!bk) { bk = document.createElement('button'); bk.type = 'button'; bk.className = 'mback'; bk.textContent = 'Back to what the student sees now'; bk.onclick = () => f.contentWindow.postMessage({ mir: 1, back: 1 }, location.origin); m.appendChild(bk); } bk.style.display = mir.free ? '' : 'none'; if (mir.free) fo.style.display = 'none';
     if (mir.ready) { const d = { mir: 1, card: cdFor(cur), vh: mir.vh, t: mine(teacherSnap(), cur), s: R, tr: {} }; Object.keys(T.tr).filter(x => T.tr[x]).forEach(x => { d.tr[x] = UNIT.transcripts[stageById(x).transcriptPart]; }); const j = JSON.stringify(d); if (j !== mir.last) { mir.last = j; f.contentWindow.postMessage(JSON.parse(j), location.origin); } }
   }
+  /* an answer given, or a task sent, outside the visible part of the teacher page: a small button at the edge says so. A click goes there; the page never moves by itself */
+  let news = null;
+  function newsFrom(sid, was, now) {
+    const st = stageById(viewId); if (!st || !EXAM.includes(st.type) || viewAs || finishing || PANEL || T.wipe > Date.now() - 6000) return;
+    const a = (was.ans || {})[st.id] || {}, b = now.ans[st.id] || {}, x = ((was.ui || {}).xw || {})[st.id] || {}, y = ((now.ui || {}).xw || {})[st.id] || {}, f = Object.keys(b).find(k => b[k] && b[k] !== a[k]) || Object.keys(y).find(k => y[k] && !x[k]);
+    if (now.sub[st.id] && !(was.sub || {})[st.id]) news = { id: st.id, sid, sent: 1 }; else if (f) news = { id: st.id, sid, f }; else return; setTimeout(newsPaint, 60);
+  }
+  function newsAt() {
+    const m = $('.tmain'); if (!news || !m || news.id !== viewId || viewAs || finishing) return null;
+    if (news.sent) return cur === '*' ? $('.gtab thead', m) : $('[data-foot]', m);
+    const f = CSS.escape(news.f); return cur === '*' ? $('.gtab [data-row="' + f + '"]', m) || $('.gtab [data-row="' + CSS.escape(news.f.replace(/[a-z]$/, '')) + '"]', m) : ['[data-xl="' + f + '"]', '[data-bg="' + f + '"]', '[data-ord="' + f + '"]', 'input[data-f="' + f + '"]', '[data-show="' + f + '"]', '[data-f="' + f + '"].sel', '[data-f="' + f + '"]'].map(q => $(q, m)).find(e => e && e.getClientRects().length) || null;
+  }
+  function newsPaint() {
+    let b = $('#news'); const e = newsAt(); if (!e) { if (b) b.remove(); if (news && news.id !== viewId) news = null; return; }
+    const r = e.getBoundingClientRect(), top = ($('.top') || $('header')).getBoundingClientRect().bottom, up = r.bottom < top + 8, down = r.top > innerHeight - 24 - (document.body.classList.contains('hasaud') && $('#audbar') ? $('#audbar').offsetHeight : 0);
+    if (!up && !down) { news = null; if (b) b.remove(); return; }
+    const st = stageById(viewId), n = news.f ? (news.f.match(/^\d+/) || [''])[0] : '', who = many() ? nameOf(news.sid) + ': ' : '', w = news.sent ? 'sent' : (st.type === 'lines' ? 'line ' : 'number ') + n + ' answered', t = (up ? '\u2191 ' : '\u2193 ') + (news.sent || n ? who + (who ? w : w[0].toUpperCase() + w.slice(1)) : who + 'new answer');
+    if (!b) { b = document.createElement('button'); b.type = 'button'; b.id = 'news'; b.className = 'btn'; b.onclick = () => { const x = newsAt(); news = null; b.remove(); if (x) x.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth' }); }; document.body.appendChild(b); }
+    b.classList.toggle('up', up); if (b.textContent !== t) b.textContent = t;
+  }
+  if (ROLE === 'teacher') { window.addEventListener('scroll', newsPaint, { passive: true, capture: true }); setInterval(newsPaint, 700); }
   let lastTrSent = 0, rsT = 0;
   if (ROLE === 'teacher') window.addEventListener('pagehide', () => save('RS', RS));
   function receive(m) {
@@ -396,7 +423,8 @@
       const gap = !AT[sid] || Date.now() - AT[sid] > 5000;
       if (m.old && !RS[sid] && RS.first && JSON.stringify(RS.first.ans) === JSON.stringify(m.ans || {})) { T.P[sid] = T.P.first || P0(); delete RS.first; delete T.P.first; if (cur === 'first') { cur = T.cur = sid; } }      // the one student of a room from before there were numbers
       const now = RS[sid] = { pk: m.pk || null, name: String(m.name || '').slice(0, 24), sid, ver: m.ver, hid: !!m.hid, ph: m.ph || null, ui: m.ui || was.ui, ans: m.ans || {}, sub: m.sub || {}, gm: m.gm || {}, joined: m.joined, view: m.view, vid: m.vid, tr: m.tr || [], at: Date.now() };
-      AT[sid] = Date.now(); delete T.gone[sid]; if (!T.order.includes(sid)) T.order.push(sid); settle(); clearTimeout(rsT); rsT = setTimeout(() => save('RS', RS), 300);
+      AT[sid] = Date.now(); delete T.gone[sid]; if (!T.order.includes(sid)) T.order.push(sid); numFor(sid); settle(); clearTimeout(rsT); rsT = setTimeout(() => save('RS', RS), 300);
+      if (sid === cur || cur === '*') newsFrom(sid, was, now);
       // transcripts travel only when switched on, and are re-sent if the student lost them
       const missing = Object.keys(T.tr).filter(k => T.tr[k] && !now.tr.includes(k));
       if (missing.length && Date.now() - lastTrSent > 3000) { lastTrSent = Date.now(); const tr = {}; missing.forEach(k => tr[k] = UNIT.transcripts[stageById(k).transcriptPart]); sendMsg({ type: 'tr', tr }); }
@@ -848,7 +876,7 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
       // the choice "Incorrect" has its own mark: it can be right while the word is wrong. The student's page has no key until the task ends, so there only a full mark colours it
       const kx = mode === 'teacher' ? (st.keys || {})[id] : (keys || {})[id], good = !marks || !on ? null : kx ? ![].concat(kx).includes('\u2713') : marks.f[id] > 0 ? true : null; bx.classList.toggle('ok', good === true); bx.classList.toggle('no', good === false);
       bx.disabled = mode !== 'student' || !!locked; if (mode === 'student') $$('.wd', li).forEach(w => { w.disabled = !on || !!locked; });
-      const txt = word ? 'Extra word: ' + word : on && !locked ? (mode === 'teacher' ? 'No word chosen yet' : tapping() ? 'Tap the extra word' : 'Click the extra word') : ''; say.hidden = !txt; say.classList.toggle('got', !!word); say.classList.toggle('ok', !!word && !!marks && marks.f[id] > 0); say.classList.toggle('no', !!word && !!marks && marks.f[id] === 0); if (say.textContent !== txt) say.textContent = txt;
+      const txt = word ? 'Extra word: ' + word : on && mode === 'teacher' ? 'word?' : on && !locked ? (tapping() ? 'Tap the extra word' : 'Click the extra word') : ''; say.hidden = !txt; say.classList.toggle('got', !!word); say.classList.toggle('ok', !!word && !!marks && marks.f[id] > 0); say.classList.toggle('no', !!word && !!marks && marks.f[id] === 0); if (say.textContent !== txt) say.textContent = txt;
     });
     const optsOn = !!((ROLE === 'teacher' ? T.opts : G.opts) || {})[st.id];
     root.classList.toggle('withopts', optsOn);
@@ -2159,20 +2187,32 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
     const s = window.screen, w = window.open('plan.html#r=' + room + '&t=' + kTeach, 'lessonplan', 'popup=yes,left=' + (s.availLeft || 0) + ',top=' + (s.availTop || 0) + ',width=' + Math.round(s.availWidth / 3) + ',height=' + (s.availHeight - 40));
     if (w) w.focus(); else $('#planBtn').textContent = 'Allow pop-ups, then click again';
   }
-  function pacePaint() {
-    const nav = $('.tnav.paced'); if (!nav) return;
-    let min = (Date.now() - Date.parse(PLAN.start)) / 6e4;
-    if (paceDemo) { const d = (Date.now() - paceDemo) / 4e4 * PLAN.total; if (d >= PLAN.total || min > -1) paceDemo = 0; else min = d; }
-    const i = min < 0 ? -1 : PLAN.steps.findIndex(p => min < p.b), on = i >= 0, p = PLAN.steps[i], rows = $$('[data-pace]', nav), mark = $('#paceMark');
-    rows.forEach((r, k) => { const q = PLAN.steps[k]; r.classList.toggle('pnow', k === i); $('.pf', r).style.height = Math.max(0, Math.min(1, (min - q.a) / q.min)) * 100 + '%'; });
-    mark.hidden = !on; if (on) mark.style.top = rows[i].offsetTop + rows[i].offsetHeight * (min - p.a) / p.min + 'px';
-    const rl = $$('.rail .rs'), rm = $('#railMark'); rl.forEach((e, k) => { const q = PLAN.steps[k]; $('.rf', e).style.height = Math.max(0, Math.min(1, (min - q.a) / q.min)) * 100 + '%'; e.classList.toggle('pnow', k === i); });
-    if (rm) { rm.hidden = !on; if (on) rm.style.top = rl[i].offsetTop + rl[i].offsetHeight * (min - p.a) / p.min + 'px'; }
-    const line = on ? (paceDemo ? 'Preview ' : 'Plan ') + hm(min) + ': ' + Math.ceil(p.b - min) + ' min left here' : min < 0 ? 'The bar starts at ' + hm(0) + ', ' + new Date(PLAN.start).toLocaleDateString('en-GB', { timeZone: 'Europe/Budapest', day: 'numeric', month: 'short' }) : 'The planned time is over';
-    const l = $('#paceLine'); if (l.textContent !== line) l.textContent = line;
-    $('#paceDemo').hidden = !!paceDemo || min > -10;
+  /* where the red line is, in planned minutes. During the planned time it follows the plan; at any other time, and in a class without a plan, it follows
+     the lesson clock, from the top of the task that was open when the clock started. It never waits and never opens a task */
+  function paceNow() {
+    const total = STEPS.length ? STEPS[STEPS.length - 1].b : 0;
+    if (PLAN) {
+      const min = (Date.now() - Date.parse(PLAN.start)) / 6e4;
+      if (paceDemo) { const d = (Date.now() - paceDemo) / 4e4 * total; if (d < total && min <= -1) return { min: d, by: 'Preview ' }; paceDemo = 0; }
+      if (min >= 0 && min < total) return { min, by: 'Plan ' };
+    }
+    if (T.started && T.stage && (!T.day || T.day === localDay())) { const m = (T.anchor || 0) + ((T.stopped || Date.now()) - T.started) / 6e4; if (m < total) return { min: m, by: 'clock' }; return { min: total, by: '' }; }
+    return { min: PLAN && Date.now() >= Date.parse(PLAN.start) ? total : -1, by: '' };
   }
-  if (PLAN) setInterval(pacePaint, 250);
+  const paceFrom = () => { const p = STEPS.find(x => x.id === T.stage); return p ? p.a : 0; };
+  function pacePaint() {
+    const nav = $('.tnav'); if (!nav) return;
+    const { min, by } = paceNow(), i = by ? STEPS.findIndex(p => min < p.b) : -1, on = i >= 0, p = STEPS[i], mark = $('#paceMark'), rows = PLAN ? $$('[data-pace]', nav) : STEPS.map(q => $('.nv[data-go="' + q.id + '"]', nav));
+    rows.forEach((x, k) => { const q = STEPS[k], f = x && $('.pf', x); if (!x) return; x.classList.toggle('pnow', k === i); if (f) f.style.height = Math.max(0, Math.min(1, (min - q.a) / q.min)) * 100 + '%'; });
+    if (mark) { mark.hidden = !on || !rows[i]; if (on && rows[i]) mark.style.top = rows[i].offsetTop + rows[i].offsetHeight * (min - p.a) / p.min + 'px'; }
+    const rl = $$('.rail .rs'), rm = $('#railMark'); rl.forEach((e, k) => { const q = STEPS[k]; $('.rf', e).style.height = Math.max(0, Math.min(1, (min - q.a) / q.min)) * 100 + '%'; e.classList.toggle('pnow', k === i); });
+    if (rm) { rm.hidden = !on || !rl[i]; if (on && rl[i]) rm.style.top = rl[i].offsetTop + rl[i].offsetHeight * (min - p.a) / p.min + 'px'; }
+    if (!PLAN) return;
+    const early = Date.now() < Date.parse(PLAN.start), line = on ? (by === 'clock' ? 'Lesson clock: ' : by + hm(min) + ': ') + Math.ceil(p.b - min) + ' min left here' : early && !T.started ? 'The bar starts at ' + hm(0) + ', ' + new Date(PLAN.start).toLocaleDateString('en-GB', { timeZone: 'Europe/Budapest', day: 'numeric', month: 'short' }) + ', or with the lesson clock' : 'The planned time is over';
+    const l = $('#paceLine'); if (l.textContent !== line) l.textContent = line;
+    $('#paceDemo').hidden = !!paceDemo || on || Date.now() > Date.parse(PLAN.start) - 6e5;
+  }
+  if (ROLE === 'teacher') setInterval(pacePaint, 250);
   // the plan's own window is told which stage is open here, so it shows the notes for that one. Same browser only; nothing goes online
   const planCh = PLAN && PLAN.page && !PANEL && window.BroadcastChannel ? new BroadcastChannel('gcu-plan:' + room) : null;
   const planSay = () => { if (planCh) planCh.postMessage({ stage: finishing ? 'finish' : viewId }); };
@@ -2193,6 +2233,7 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
       if (DONE.has(s.id)) folded += row; else nav += row;
       clock += s.min;
     }
+    if (!PLAN) nav += '<i id="paceMark" hidden></i>';
     if (PLAN) {      // finished stages wait in one card, so the list starts with today's first task
       for (; pk < PLAN.steps.length; pk++) nav += step(PLAN.steps[pk]);
       const old = UNIT.stages.filter(s => DONE.has(s.id) && s.type !== 'cover'), sent = old.filter(s => T.ended[s.id] || roster().some(k => RS[k].sub[s.id])).length, open = foldOpen || DONE.has(viewId);
@@ -2217,8 +2258,8 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
     }
     const vt = $('.vtools', dock); if (vt) { vt.innerHTML = viewAs ? '' : vTools; vt.hidden = !vTools || viewAs; }
     const online = Date.now() - rAt < 9000, navTop = ($('.tnav') || {}).scrollTop || 0;
-    const rs = PLAN ? PLAN.steps : lessonStages().map(s => ({ id: s.id, nav: s.nav, min: s.min || 5 }));      // the thin bar that stays when the list of stages is hidden
-    const railH = '<nav class="rail" aria-label="Exercises">' + rs.map(p => { const n = p.id && stageById(p.id), t = (n ? NUM[p.id] + '. ' : '') + p.nav + (PLAN ? ', ' + hm(p.a) : ''), c = 'rs' + (n && p.id === viewId ? ' cur' : '') + (n && p.id === T.stage ? ' stu' : ''), in1 = '<i class="rf"></i><b>' + (n ? NUM[p.id] : '') + '</b>'; return n ? '<button type="button" class="' + c + '" data-go="' + p.id + '" style="flex-grow:' + p.min + '" title="' + esc(t) + '" aria-label="' + esc(t) + '">' + in1 + '</button>' : '<div class="' + c + ' brk" style="flex-grow:' + p.min + '" title="' + esc(t) + '">' + in1 + '</div>'; }).join('') + '<i id="railMark" hidden></i></nav>';
+    const rs = STEPS;      // the thin bar that stays when the list of stages is hidden
+    const railH = '<nav class="rail" aria-label="Exercises">' + rs.map(p => { const n = p.id && stageById(p.id), t = (n ? NUM[p.id] + '. ' : '') + p.nav + (PLAN ? ', ' + hm(p.a) : '') + (n && p.id === T.stage ? ' (the ' + (many() ? 'students are' : 'student is') + ' here)' : ''), c = 'rs' + (n && p.id === viewId ? ' cur' : '') + (n && p.id === T.stage ? ' stu' : ''), in1 = '<i class="rf"></i><b>' + (n ? NUM[p.id] : '') + '</b>'; return n ? '<button type="button" class="' + c + '" data-go="' + p.id + '" style="flex-grow:' + p.min + '" title="' + esc(t) + '" aria-label="' + esc(t) + '">' + in1 + '</button>' : '<div class="' + c + ' brk" style="flex-grow:' + p.min + '" title="' + esc(t) + '">' + in1 + '</div>'; }).join('') + '<i id="railMark" hidden></i></nav>';
     app.innerHTML = '<div class="tgrid">' + railH + '<aside class="tnav' + (PLAN ? ' paced' : '') + '"><div class="navh">Stages <span>' + (PLAN ? PLAN.total : UNIT.stages.reduce((a, s) => a + s.min, 0)) + ' min</span></div>' + (PLAN ? '<p id="paceLine"></p>' : '') + nav + (PLAN ? '<button type="button" class="btn ghost" id="paceDemo" hidden>Show me how the bar moves (40 seconds)</button>' : '') +
       '<div class="navf"><button type="button" class="btn" id="startClock">' + (T.started ? 'Restart clock' : 'Start clock') + '</button>' + (T.started ? '<button type="button" class="btn" id="stopClock">' + (T.stopped ? 'Continue clock' : 'Stop clock') + '</button>' : '') + '<button type="button" class="btn pri" id="finish">Finish lesson</button><button type="button" class="btn ghost" id="wipe" title="Clears the stages, the marks and the answers on this computer">Clear all answers</button></div></aside>' +
       (notesOpen ? '<aside class="tnotes" id="tnotes"><div class="nh"><b>Teacher notes</b><span>Visible only to you</span><button type="button" id="notesX" title="Close the notes">\u2715</button></div><p>' + esc(st.notes || '') + '</p>' + (isGame(st) ? '<table class="pairs">' + st.pairs.map(p => '<tr><td><b>' + esc(p[0]) + '</b></td><td>' + esc(p[1]) + (p[2] ? '<br><i lang="hu">' + esc(p[2]) + '</i>' : '') + '</td></tr>').join('') + '</table>' : '') + '</aside>' : '') +
@@ -2234,7 +2275,7 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
     $('.tnav').scrollTop = navTop;
     $('#shareBtn').onclick = shareOpen; if ($('#homeBtn')) $('#homeBtn').onclick = homeOpen;
     if ($('#planBtn')) $('#planBtn').onclick = planOpen;
-    if (PLAN) { $('#foldBtn').onclick = () => { foldOpen = !(foldOpen || DONE.has(viewId)); if (!foldOpen && DONE.has(viewId)) goTo(PLAN.steps.find(p => p.id).id); else paint(); }; $('#paceDemo').onclick = () => { paceDemo = Date.now(); pacePaint(); }; pacePaint(); planSay(); }
+    if (PLAN) { $('#foldBtn').onclick = () => { foldOpen = !(foldOpen || DONE.has(viewId)); if (!foldOpen && DONE.has(viewId)) goTo(PLAN.steps.find(p => p.id).id); else paint(); }; $('#paceDemo').onclick = () => { paceDemo = Date.now(); pacePaint(); }; planSay(); } pacePaint();
     $('#notesBtn').onclick = () => { notesOpen = !notesOpen; paint(); };
     const nx = $('#notesX'); if (nx) nx.onclick = () => { notesOpen = false; paint(); };
     $('#stBack').onclick = () => { if (idx) goTo(UNIT.stages[idx - 1].id); };
@@ -2260,12 +2301,12 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
     if ($('#mirBig')) $('#mirBig').onclick = e => { mirBig = !mirBig; e.target.textContent = mirBig ? 'Fit to the window' : 'Larger'; mirrorPaint(); viewTop(); };
     $$('.shp button[data-shape]', app).forEach(x => { x.onclick = () => { mirShape = x.dataset.shape; mirrorPaint(); }; });
     $('#viewAs').onchange = e => { viewAs = e.target.checked; paint(); if (viewAs) setTimeout(viewTop, 60); };      // the whole screen of the student fits under the bar
-    $('#startClock').onclick = () => { T.started = Date.now(); T.stopped = T.finStop = 0; commit(); };
+    $('#startClock').onclick = () => { T.started = Date.now(); T.anchor = paceFrom(); T.stopped = T.finStop = 0; commit(); };
     if ($('#stopClock')) $('#stopClock').onclick = () => { const now = Date.now(); if (T.stopped) { T.started += now - T.stopped; T.stopped = 0; } else T.stopped = now; T.finStop = 0; commit(); };
     $('#finish').onclick = () => { finishing = !finishing; if (!finishing) finBack(); else if (T.started && !T.stopped) T.stopped = T.finStop = Date.now(); commit(); window.scrollTo(0, 0); };
     $$('[data-crit]', app).forEach(b => b.onclick = () => { const c = (T.crit[st.id] = T.crit[st.id] || {}), k = b.dataset.crit, v = +b.dataset.c; if (c[k] === v) delete c[k]; else c[k] = v; save('T', T); fillAll(); });
     if (finishing) finishWire();
-    $('#wipe').onclick = e => { const wb = e.currentTarget; if (PANEL) { if (!wb.dataset.sure) { wb.dataset.sure = 1; wb.textContent = 'Sure? Press again to clear everything'; setTimeout(() => { delete wb.dataset.sure; wb.textContent = 'Clear all answers'; }, 5000); return; } } else if (!confirm('Clear the stages, the marks and the answers, here and on the student\'s screen?')) return; localStorage.removeItem(LS + ':R'); localStorage.removeItem(LS + ':RS'); RS = {}; save('T', { names: T.names, stage: null, ended: {}, reopen: {}, adj: {}, tr: {}, focus: 0, video: { part: null, playing: false, t: 0, full: false, free: false }, ww: 0, wwScore: '', started: 0, wipe: Date.now(), rec: { course: (T.rec || {}).course, students: (T.rec || {}).students } }); window.addEventListener('pagehide', () => localStorage.removeItem(LS + ':RS')); location.reload(); };
+    $('#wipe').onclick = e => { const wb = e.currentTarget; if (PANEL) { if (!wb.dataset.sure) { wb.dataset.sure = 1; wb.textContent = 'Sure? Press again to clear everything'; setTimeout(() => { delete wb.dataset.sure; wb.textContent = 'Clear all answers'; }, 5000); return; } } else if (!confirm('Clear the stages, the marks and the answers, here and on the student\'s screen?')) return; localStorage.removeItem(LS + ':R'); localStorage.removeItem(LS + ':RS'); RS = {}; save('T', { names: T.names, nums: T.nums, order: T.order, stage: null, ended: {}, reopen: {}, adj: {}, tr: {}, focus: 0, video: { part: null, playing: false, t: 0, full: false, free: false }, ww: 0, wwScore: '', started: 0, wipe: Date.now(), rec: { course: (T.rec || {}).course, students: (T.rec || {}).students } }); window.addEventListener('pagehide', () => localStorage.removeItem(LS + ':RS')); location.reload(); };
     $$('[data-adj] button').forEach(b => b.onclick = () => {
       const f = b.parentElement.dataset.adj, cur = mark(st).f[f], nx = Math.max(0, Math.min(st.marksEach || 1, cur + (+b.dataset.d)));
       (T.adj[st.id] = T.adj[st.id] || {})[f] = nx; commit();
@@ -2317,7 +2358,7 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
   }
   const statusOf = st => (T.stat || {})[st.id] || autoStatus(st);
   /* The clock starts with the first task that is sent and stops with "Finish lesson" (going back to the lesson lets it run on, unless the record is saved) */
-  function clockOn() { newDay(); if (!T.started) { T.started = Date.now(); T.stopped = 0; } }
+  function clockOn() { newDay(); if (!T.started) { T.started = Date.now(); T.stopped = 0; T.anchor = paceFrom(); } }
   function finBack() { if (T.finStop && !T.closed) T.stopped = 0; T.finStop = 0; }
   /* A class can take several lessons. On a new day the page remembers how every task stood (T.base), so the record of the lesson holds
      only what was done in it, and the clock starts from 0 */
@@ -2589,7 +2630,7 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
     const ab = $('#audbar'); if (ab) { const sh = audShut(), p = $('audio', ab); ab.hidden = sh; document.body.classList.toggle('hasaud', !sh); if (sh && p && !p.paused) p.pause(); }
     const box = $('[data-apl]', app); if (!box) return; const b = $('[data-play]', box), n = $('span', box), a = $('#audbar audio'), bad = !a && !MIRROR && !AUD.id, shut = audShut();
     const t = MIRROR || a ? (a && !a.paused ? '\u275A\u275A Pause' : '\u25B6 ' + (a && a.currentTime > 0 && !a.ended ? 'Continue audio' : 'Play audio')) : bad ? 'The recording could not be loaded' : 'Loading the recording \u2026', x = shut ? 'Your teacher will start the recording soon' : a && a.duration ? mmss(a.currentTime) + ' / ' + mmss(a.duration) : '';
-    box.hidden = BOARD; if (b.textContent !== t) b.textContent = t; b.disabled = !a; b.hidden = shut; if (n.textContent !== x) n.textContent = x;
+    box.hidden = BOARD; if (b.textContent !== t) b.textContent = t; b.disabled = !a; b.hidden = shut; n.className = shut ? 'wait' : ''; if (n.textContent !== x) n.textContent = x;
   }
   document.addEventListener('click', e => { const b = e.target.closest && e.target.closest('[data-play]'), a = b && $('#audbar audio'); if (!a || audShut()) return; if (a.paused) a.play().catch(() => { }); else a.pause(); });
   function paint() { if (ROLE === 'teacher') paintTeacher(); else paintStudent(); paintStatus(); audioFor(ROLE === 'teacher' ? finishing ? null : stageById(viewId) : S.joined ? stageById(G.stage) : null); aplPaint(); }
