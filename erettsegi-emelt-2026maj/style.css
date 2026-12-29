@@ -359,7 +359,11 @@ figure.art.big{width:100%;max-width:980px;margin:0 auto;cursor:zoom-out}
 .cvs{font:italic 500 clamp(14px,2.1cqw,25px)/1.35 Georgia,"Times New Roman",serif;margin:0;max-width:32em;opacity:.96}
 .cvgo{margin:1.1em 0 .4em}.cvsmall{font:600 clamp(12px,1.05vw,15px) Montserrat,system-ui,sans-serif;margin:.5em 0 0;opacity:.88}.cvsmall.cvin{font-size:clamp(13px,1.6cqw,18px);margin-top:1em}
 .cvlogo{position:absolute;right:clamp(12px,2.6%,34px);top:clamp(12px,3.4%,30px);height:clamp(34px,6vw,74px);z-index:2;filter:drop-shadow(0 4px 12px rgba(0,0,0,.5))}
-@media(max-width:760px){.cvr{aspect-ratio:auto;height:calc(calc(var(--uvh,1vh)*80)/var(--z,1));max-height:none}.cvimg{background-position:72% 30%}.cvtxt{right:6%;bottom:6%}}
+/* a photo as the cover: darker where the title stands, and the credit in the corner */
+.cvphoto .cvimg{filter:saturate(.95) brightness(.95)}
+.cvphoto::after{background:linear-gradient(90deg,rgba(6,24,34,.84) 0,rgba(6,24,34,.62) 38%,rgba(6,24,34,0) 72%),linear-gradient(0deg,rgba(6,24,34,.72) 0,rgba(6,24,34,.12) 38%,rgba(6,24,34,0) 60%)}
+.cvcr{position:absolute;right:clamp(12px,2.2%,28px);bottom:clamp(8px,2%,18px);z-index:2;margin:0;font:500 clamp(10px,.95cqw,12px) Montserrat,system-ui,sans-serif;color:#fff;opacity:.8;text-shadow:0 1px 6px rgba(0,0,0,.8)}.cvcr a{color:inherit}
+@media(max-width:760px){.cvr{aspect-ratio:auto;height:calc(calc(var(--uvh,1vh)*80)/var(--z,1));max-height:none}.cvimg{background-position:72% 30%}.cvtxt{right:6%;bottom:6%}.cvphoto .cvtxt{bottom:9%}}
 @media(min-width:761px){@container (max-width:560px){.cvtxt{right:5%;bottom:5%}.cvtxt h1{font-size:26px}.cvgo{margin:.6em 0 .2em}}}
 @media(prefers-reduced-motion:reduce){.cvimg{animation:none!important}.cvtxt>*{animation-name:cvsoft}}
 @keyframes cvsoft{from{opacity:0}}   /* a device set to fewer animations: the lines fade in, nothing moves */
