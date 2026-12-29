@@ -901,11 +901,16 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
   function ytLoad() {
     if (ytWanted || !UNIT.video.id) return; ytWanted = true;
     window.onYouTubeIframeAPIReady = () => {
-      player = new YT.Player('ytp', {
+      // YouTube's script copies the whole page address into the player's address ("forigin"). Our keys stand after the #, so they leave the
+      // address bar while the player is made, and come back straight after it (F5 and a copied link go on working)
+      const h = location.hash, bar = x => history.replaceState(history.state, '', location.pathname + location.search + x);
+      if (h) try { bar(''); } catch (e) { }
+      if (h && location.hash) return;      // the keys can't be hidden: better no video than keys sent out
+      try { player = new YT.Player('ytp', {
         videoId: UNIT.video.id, width: '100%', height: '100%',
         playerVars: { controls: ROLE === 'teacher' ? 1 : 0, disablekb: ROLE === 'teacher' ? 0 : 1, rel: 0, playsinline: 1, modestbranding: 1, iv_load_policy: 3, fs: 0 },
         events: { onReady: () => { ytReady = true; if (Q.get('mute') || PANEL) player.mute(); }, onStateChange: () => { if (ROLE === 'teacher') videoTick(true); } }
-      });
+      }); } finally { if (h) bar(h); }
     };
     const s = document.createElement('script'); s.src = 'https://www.youtube.com/iframe_api'; document.head.appendChild(s);
   }
