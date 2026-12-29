@@ -825,3 +825,16 @@ details.rule summary{cursor:pointer;font-weight:700}.gshow{border:1.5px solid va
 .apl{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin:0 0 18px}.apl[hidden]{display:none}.apl span{font:700 15px Montserrat,system-ui,sans-serif;color:var(--muted);font-variant-numeric:tabular-nums}.apl .btn:disabled{opacity:.65;cursor:default}
 .stools .sw.live{border-color:var(--coral);background:#FFF3F0}.fnote,.fold1{color:var(--muted);font-size:15px;margin:10px 0}.fnote b{color:var(--ink)}
 .xbt.sel.ok{background:var(--okw);border-color:var(--ok);color:var(--ok)}.xbt.sel.no{background:var(--badw);border-color:var(--bad);color:var(--bad)}.xbt.sel:is(.ok,.no):is(.tok,.tno):after{color:inherit}
+/* 29 Dec 2026: a choice that isn't marked yet has its own colour (violet), so it never looks like a right or a wrong answer */
+:root{--pick:#6A4BBC;--pickL:#EDE8FA}
+.opt.sel:is([data-f],[data-pick]):not(.ok,.no),.blist .opt.here,.ordb.sel:not(.ok,.no){border-color:var(--pick);background:var(--pickL)}.opt.sel:is([data-f],[data-pick]):not(.ok,.no) i,.blist .opt.here i{color:var(--pick)}
+.cbtn.sel[data-f]:not(.ok,.no),.xbt.sel:not(.ok,.no),.xw .wd.sel:not(.ok,.no),.xw .wd.sel:not(.ok,.no):not(:disabled):hover{background:var(--pick);border-color:var(--pick);color:#fff}
+.ordb.sel:not(.ok,.no) .ordn{background:var(--pick);border-color:var(--pick)}.pick.full:not(.ok,.no),.bgap.full:not(.ok,.no){border-color:var(--pick);background:var(--pickL)}.bgap.full:not(.ok,.no) i{color:var(--pick)}
+.xsay.got:not(.ok,.no){background:var(--pickL);color:var(--pick)}
+.gtab td.pk{background:var(--pickL)}.vp{display:inline-block;border-radius:99px;padding:2px 10px;font:700 13px Montserrat,system-ui,sans-serif;color:#fff;background:var(--pick);white-space:nowrap}.vp.ok{background:var(--ok)!important}.vp.no{background:var(--bad)!important}.vw{display:block;margin-top:2px;color:var(--pick)}.vw.ok,.vw.no{background:none!important}.vw.ok{color:var(--ok)}.vw.no{color:var(--bad)}.gtab.lots .vp{font-size:11px;padding:2px 6px}
+.acc{border:1.5px solid var(--ok);background:#fff;color:var(--ok);border-radius:7px;font:700 12.5px/1.9 Montserrat,system-ui,sans-serif;padding:0 8px;margin-left:6px;cursor:pointer;white-space:nowrap}.acc.un{background:var(--okw)}
+.sw.chk.live{border-color:var(--ok);background:var(--okw)}.sw.dead{opacity:.5;cursor:default}
+#audbar[hidden],[data-play][hidden]{display:none!important}
+.leadin figure{position:relative}.leadin img[data-zoom]{cursor:zoom-in}.zoomb{position:absolute;right:8px;top:8px;border:0;border-radius:8px;background:rgba(20,40,45,.72);color:#fff;font:700 13px Montserrat,system-ui,sans-serif;padding:7px 11px;min-height:36px;cursor:pointer}
+#bigpic{position:fixed;inset:0;z-index:60;background:rgba(15,28,32,.94);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:14px;cursor:zoom-out}#bigpic img{flex:1 1 0;min-height:0;width:100%;object-fit:contain}#bigpic p{margin:0;color:#D5E2E3;font-size:12px;text-align:center}#bigpic .btn{flex:none}body.mirror #bigpic .btn{visibility:hidden}
+.fnote.dir{display:flex;gap:10px 16px;align-items:center;flex-wrap:wrap;border:2px solid var(--coral);background:#FFF3F0;border-radius:12px;padding:10px 14px;color:var(--ink)}.fnote.dir.good{border-color:var(--ok);background:var(--okw)}.fnote.dir .btn{min-height:40px;padding:5px 14px}
