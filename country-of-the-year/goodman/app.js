@@ -102,11 +102,11 @@
   let gAt = 0, rAt = 0;       // local arrival times
   // the lesson plan (teacher only): the steps of today's lesson with their planned minutes. Stages before the first of them are finished work
   const PLAN = ROLE === 'teacher' && UNIT.plan || null, DONE = new Set();
-  if (PLAN) { let at = 0; for (const p of PLAN.steps) { p.a = at; at += p.min; p.b = at; if (p.id) p.nav = stageById(p.id).nav; } PLAN.total = at; const first = PLAN.steps.find(p => p.id).id; for (const s of UNIT.stages) { if (s.id === first) break; DONE.add(s.id); } }
+  if (PLAN) { let at = 0; for (const p of PLAN.steps) { p.a = at; at += p.min; p.b = at; if (p.id) p.nav = stageById(p.id).nav; } PLAN.total = at; const first = PLAN.steps.find(p => p.id).id; for (const s of UNIT.stages) { if (s.id === first) break; if (s.type !== 'cover') DONE.add(s.id); } }
   // the steps the red line moves through: the lesson plan's, or simply the tasks with their planned minutes
   const STEPS = ROLE !== 'teacher' ? [] : PLAN ? PLAN.steps : UNIT.stages.filter(s => s.type !== 'cover').map(s => ({ id: s.id, nav: s.nav, min: s.min || 5 }));
   if (!PLAN) { let at = 0; for (const p of STEPS) { p.a = at; at += p.min; p.b = at; } }
-  const firstView = () => T.stage && stageById(T.stage) && !DONE.has(T.stage) ? T.stage : PLAN ? PLAN.steps.find(p => p.id).id : UNIT.stages[0].id;
+  const firstView = () => T.started && T.stage && stageById(T.stage) ? T.stage : UNIT.stages[0].id;      // a lesson that is going on opens where it was; every new one opens on the cover
   let viewId = firstView();   // teacher: stage on the teacher's screen
   let viewAs = false;                           // teacher: "see it as the student does"
 
@@ -708,11 +708,12 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
     }), 0, 0, w, h);
     const hot = W.ph === 'open' || W.ph === 'end'; for (let i = 0; i < (hot ? 34 : 0); i++) { const x = (i * .618 % 1) * w + 16 * Math.sin(t * .4 + i), y = h - drift(i, t, (hot ? 46 : 11) + i % 5 * 5, h + 60) + 30; c.fillStyle = i % 4 === 1 || i % 4 === 2 ? 'rgba(255,120,130,' + (hot ? .5 : .2) + ')' : 'rgba(255,232,180,' + (hot ? .45 : .17) + ')'; suit(c, i % 4, x, y, .7 + i % 3 * .35, Math.sin(t * .7 + i) * .5); }
   };
-  ANIM.fxcover = (c, w, h, t) => {       // slow motes of gold and turquoise light
+  ANIM.fxcover = (c, w, h, t) => {       // slow motes of light: gold and turquoise, or the colours and the number that suit the cover's photo
+    const mo = (coverStage() || {}).motes, rgb = mo && mo.colors.map(x => [1, 3, 5].map(k => parseInt(x.slice(k, k + 2), 16)).join() + ',');
     c.clearRect(0, 0, w, h); c.globalCompositeOperation = 'lighter';
-    for (let i = 0; i < 44; i++) {
-      const x = drift(i, t, 5 + i % 5 * 3, w + 40) - 20, y = h - drift(i * 7 + 3, t, 3 + i % 4 * 2.5, h + 40) + 20, r = 1.2 + (i % 4) * .8, al = .18 + .5 * Math.pow(Math.abs(Math.sin(t * (.4 + i % 5 * .13) + i * 1.9)), 2);
-      const g = c.createRadialGradient(x, y, 0, x, y, r * 4); g.addColorStop(0, (i % 3 ? 'rgba(255,214,130,' : 'rgba(140,235,240,') + al + ')'); g.addColorStop(1, 'rgba(255,255,255,0)'); c.fillStyle = g; c.beginPath(); c.arc(x, y, r * 4, 0, TAU); c.fill();
+    for (let i = 0; i < (mo && mo.n || 44); i++) {
+      const x = drift(i, t, 5 + i % 5 * 3, w + 40) - 20, y = h - drift(i * 7 + 3, t, 3 + i % 4 * 2.5, h + 40) + 20, r = (1.2 + (i % 4) * .8) * (mo && mo.size || 1), al = (mo ? .3 : .18) + .5 * Math.pow(Math.abs(Math.sin(t * (.4 + i % 5 * .13) + i * 1.9)), 2);
+      const g = c.createRadialGradient(x, y, 0, x, y, r * 4); g.addColorStop(0, 'rgba(' + (rgb ? rgb[i % rgb.length] : i % 3 ? '255,214,130,' : '140,235,240,') + al + ')'); g.addColorStop(1, rgb ? 'rgba(' + rgb[i % rgb.length] + '0)' : 'rgba(255,255,255,0)'); c.fillStyle = g; c.beginPath(); c.arc(x, y, r * 4, 0, TAU); c.fill();
     }
     c.globalCompositeOperation = 'source-over';
   };
@@ -838,8 +839,9 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
   }
   const coverStage = () => UNIT.stages.find(x => x.type === 'cover');
   function coverHtml(cv, extra) {       // the front cover of the Unit: painted picture, moving light, the title set by the page
-    return '<div class="cvr">' + (cv.img ? '<div class="cvimg" style="background-image:url(\'' + esc(cv.img) + '\')"></div>' : '') + '<canvas class="cvfx" data-art="' + esc(ANIM[cv.fx] ? cv.fx : 'fxcover') + '" aria-hidden="true"></canvas>' +
-      '<div class="cvtxt"><p class="cvk">' + (UNIT.sample ? 'Sample lesson \u00b7 ' : '') + esc(UNIT.level) + ' \u00b7 ' + UNIT.minutes + ' minutes</p><h1>' + esc(UNIT.title) + '</h1><p class="cvs">' + esc(UNIT.subtitle) + '</p>' + (extra || '') + '</div>' + (ICON ? '<img class="cvlogo" src="' + ICON + '" alt="">' : '') + '</div>';
+    return '<div class="cvr' + (cv.credit ? ' cvphoto' : '') + '">' + (cv.img ? '<div class="cvimg" style="background-image:url(\'' + esc(cv.img) + '\')"></div>' : '') + '<canvas class="cvfx" data-art="' + esc(ANIM[cv.fx] ? cv.fx : 'fxcover') + '" aria-hidden="true"></canvas>' +
+      '<div class="cvtxt"><p class="cvk">' + (UNIT.sample ? 'Sample lesson \u00b7 ' : '') + esc(UNIT.level) + ' \u00b7 ' + UNIT.minutes + ' minutes</p><h1>' + esc(UNIT.title) + '</h1><p class="cvs">' + esc(UNIT.subtitle) + '</p>' + (extra || '') + '</div>' + (ICON ? '<img class="cvlogo" src="' + ICON + '" alt="">' : '') +
+      (cv.credit ? '<p class="cvcr">' + esc(cv.credit) + ' <a target="_blank" rel="noopener" href="' + esc(cv.source) + '">' + esc(cv.sourceName) + '</a>, ' + (cv.licenceUrl ? '<a target="_blank" rel="noopener" href="' + esc(cv.licenceUrl) + '">' + esc(cv.licence) + '</a>' : esc(cv.licence)) + '</p>' : '') + '</div>';
   }
   // a short start before the task: a picture and a few questions to talk about. Everyone sees it
   function leadHtml(st) {
@@ -2107,6 +2109,17 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
     }
     return o;
   }
+  /* ---------- the header never takes more than two lines. Step 1: everything flows on, and the connection pill moves up beside the clock;
+     2: smaller buttons, no title; 3: the tools stay on one line that can be moved sideways ---------- */
+  const hf = { w: 0, key: '', lv: 0 };
+  function headFit(again) {
+    const top = $('.top'); if (!top || PANEL || BOARD || MIRROR) return;
+    const key = top.textContent.replace(/\d/g, ''), w = innerWidth; if (!again && key === hf.key && w === hf.w) return;
+    if (again || w !== hf.w) hf.lv = 0; hf.key = key; hf.w = w;      // the step only goes up while the window keeps its width, so nothing jumps about when a student comes or goes
+    const lines = () => { const ys = []; for (const e of $$('.logo,.unit,.menu,.btn,.sw,.ctl button,.net,.clock,.recsign', top)) { const b = e.getBoundingClientRect(), y = b.top + b.height / 2; if (b.width && b.height && !ys.some(z => Math.abs(z - y) < 12)) ys.push(y); } return ys.length; };
+    for (;; hf.lv++) { for (const k of [1, 2, 3]) top.classList.toggle('fit' + k, hf.lv >= k); if (hf.lv === 3 || lines() <= 2 && top.scrollWidth <= top.clientWidth + 1) break; }
+  }
+  window.addEventListener('resize', () => headFit()); if (document.fonts) document.fonts.ready.then(() => headFit(true)); setInterval(() => headFit(), 500);
   /* ---------- text size, full screen, keep the screen on ---------- */
   (function chrome() {
     const top = $('.top'), net = $('#net'); if (!top) return;
@@ -2244,7 +2257,7 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
   /* ---------- teacher page ---------- */
   function paintTeacher() {
     const st = stageById(viewId), sSt = stageById(T.stage);
-    let nav = '', folded = '';
+    let nav = '', folded = '', cover = '';
     let clock = 0;
     const rail = '<i class="pr"><i class="pf"></i></i>', step = p => '<div class="nv pstep" data-pace>' + rail + '<span class="t">' + hm(p.a) + '</span><span class="nm">' + esc(p.nav) + '</span></div>';
     let pk = 0;      // the steps of the plan come in its own order; steps that aren't stages (settling in, wrapping up) get a row too
@@ -2253,14 +2266,14 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
       const all = cur === '*', sent = all ? roster().filter(k => RS[k].sub[s.id]).length : 0, m = chkLive && !all && marked(s) && (R.sub[s.id] || T.ended[s.id]) ? mark(s) : null;
       const row = '<button type="button" class="nv' + (s.id === viewId ? ' cur' : '') + '" data-go="' + s.id + '"' + (planned ? ' data-pace>' + rail + '<span class="t">' + hm(PLAN.steps[pk++].a) + '</span>' : PLAN ? '>' : '><span class="t">' + clock + '′</span>') + numB(s) + '<span class="nm">' + esc(s.nav) + (s.flexible ? ' <i>flexible</i>' : '') + '</span>' +
         (s.id === T.stage ? '<span class="here" title="The ' + (many() ? 'students are' : 'student is') + ' on this stage">' + (many() ? 'students' : 'student') + '</span>' : '') + (T.ended[s.id] ? '<span class="tag end">ended</span>' : R.sub[s.id] ? '<span class="tag">submitted</span>' : '') + (sent ? '<span class="tag">' + sent + ' of ' + roster().length + ' sent</span>' : '') + (m ? '<span class="sc">' + m.got + '/' + m.max + '</span>' : '') + (isGame(s) && s.game ? '<span class="sc" data-gsc="' + s.id + '"></span>' : '') + '</button>';
-      if (DONE.has(s.id)) folded += row; else nav += row;
+      if (DONE.has(s.id)) folded += row; else if (s.type === 'cover' && PLAN) cover = row; else nav += row;
       clock += s.min;
     }
     if (!PLAN) nav += '<i id="paceMark" hidden></i>';
     if (PLAN) {      // finished stages wait in one card, so the list starts with today's first task
       for (; pk < PLAN.steps.length; pk++) nav += step(PLAN.steps[pk]);
       const old = UNIT.stages.filter(s => DONE.has(s.id) && s.type !== 'cover'), sent = old.filter(s => T.ended[s.id] || roster().some(k => RS[k].sub[s.id])).length, open = foldOpen || DONE.has(viewId);
-      nav = '<button type="button" class="nv fold" id="foldBtn" aria-expanded="' + open + '"><span class="nm">' + (open ? '\u25be' : '\u25b8') + ' Submitted</span>' + (sent ? '<span class="tag">' + sent + ' of ' + old.length + '</span>' : '<span class="tag">' + old.length + ' tasks</span>') + '</button>' + (open ? '<div class="folded">' + folded + '</div>' : '') + nav + '<i id="paceMark" hidden></i>';
+      nav = cover + '<button type="button" class="nv fold" id="foldBtn" aria-expanded="' + open + '"><span class="nm">' + (open ? '\u25be' : '\u25b8') + ' Submitted</span>' + (sent ? '<span class="tag">' + sent + ' of ' + old.length + '</span>' : '<span class="tag">' + old.length + ' tasks</span>') + '</button>' + (open ? '<div class="folded">' + folded + '</div>' : '') + nav + '<i id="paceMark" hidden></i>';
     }
     const hasFields = [...OPEN, ...EXAM].includes(st.type);
     const idx = UNIT.stages.indexOf(st);
@@ -2295,14 +2308,14 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
     let tt = $('#topTools'); if (!tt) { tt = document.createElement('span'); tt.id = 'topTools'; tt.className = 'toptools'; $('.top').insertBefore(tt, $('.ctl')); }
     tt.innerHTML = '<button type="button" class="btn" id="shareBtn" title="The student\'s link and its QR code, on a page without answers: safe to show on a shared screen">Student link</button>' + (UNIT.homework && !PANEL ? '<button type="button" class="btn" id="homeBtn" title="A link for homework: the student does the tasks alone, and the results come to you">Homework</button>' : '') + (PLAN && PLAN.page && !PANEL ? '<button type="button" class="btn" id="planBtn" title="Opens your lesson plan in a window of its own, on the left of the screen. Only you see it: don\'t share that window">Lesson plan</button>' : '') + '<span class="pg"><button type="button" class="btn" id="stBack" title="Previous stage"' + (idx ? '' : ' disabled') + '>\u2039</button><b class="cnt">' + cntOf(st) + '</b><button type="button" class="btn" id="stNext" title="Next stage"' + (idx < UNIT.stages.length - 1 ? '' : ' disabled') + '>\u203A</button></span>' +
       tools.replace('>Teacher notes<', '>Notes<') + '<label class="sw view"><input type="checkbox" id="viewAs"' + (viewAs ? ' checked' : '') + (cur === '*' ? ' disabled' : '') + '> Student view</label>' + chkTool + topTools + '<button type="button" class="btn' + (pointOn ? ' co' : '') + '" id="ptBtn" title="' + (pointOn ? 'Pointer is on: click a sentence, a gap or a line and it lights up on the student\'s screen. Click it again to clear. Click this button to switch the pointer off.' : 'Switch on, then click a sentence, a gap or a line: it lights up on the student\'s screen') + '">Point</button>';
-    $('.tnav').scrollTop = navTop;
+    headFit(); $('.tnav').scrollTop = navTop;
     $('#shareBtn').onclick = shareOpen; if ($('#homeBtn')) $('#homeBtn').onclick = homeOpen;
     if ($('#planBtn')) $('#planBtn').onclick = planOpen;
     if (PLAN) { $('#foldBtn').onclick = () => { foldOpen = !(foldOpen || DONE.has(viewId)); if (!foldOpen && DONE.has(viewId)) goTo(PLAN.steps.find(p => p.id).id); else paint(); }; $('#paceDemo').onclick = () => { paceDemo = Date.now(); pacePaint(); }; planSay(); } pacePaint();
     $('#notesBtn').onclick = () => { notesOpen = !notesOpen; paint(); };
     const nx = $('#notesX'); if (nx) nx.onclick = () => { notesOpen = false; paint(); };
     $('#stBack').onclick = () => { if (idx) goTo(UNIT.stages[idx - 1].id); };
-    $('#stNext').onclick = () => { if (idx < UNIT.stages.length - 1) goTo(UNIT.stages[idx + 1].id); };
+    $('#stNext').onclick = () => { if (st.type === 'cover' && PLAN) goTo(PLAN.steps.find(p => p.id).id); else if (idx < UNIT.stages.length - 1) goTo(UNIT.stages[idx + 1].id); };      // from the cover to today's first task, past the finished ones
     showVideo(st.type === 'video' && !viewAs && !finishing);
     // wiring
     $('#ptBtn').onclick = () => { pointOn = !pointOn; if (pointOn && viewAs) { viewAs = false; setTimeout(paint, 0); } document.body.classList.toggle('pointing', pointOn); if (!pointOn && T.point) { T.point = null; commit(); } else paint(); };
@@ -2381,7 +2394,7 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
   }
   const statusOf = st => (T.stat || {})[st.id] || autoStatus(st);
   /* The clock starts with the first task that is sent and stops with "Finish lesson" (going back to the lesson lets it run on, unless the record is saved) */
-  function clockOn() { newDay(); if (!T.started) { T.started = Date.now(); T.stopped = 0; T.anchor = paceFrom(); } }
+  function clockOn() { const at = T.stage; newDay(); T.stage = at; if (!T.started) { T.started = Date.now(); T.stopped = 0; T.anchor = paceFrom(); } }
   function finBack() { if (T.finStop && !T.closed) T.stopped = 0; T.finStop = 0; }
   /* A class can take several lessons. On a new day the page remembers how every task stood (T.base), so the record of the lesson holds
      only what was done in it, and the clock starts from 0 */
@@ -2394,7 +2407,7 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
   const recStatus = st => { const s = statusOf(st); return today(st) || s === 'skipped' ? s : s === 'done' ? 'done earlier' : 'not reached'; };
   function newDay() {
     const day = localDay(), was = T.day || (T.started ? dayOf(T.started) : T.savedAt && T.stage ? dayOf(T.savedAt) : ''); if (was === day || (was && T.started && Date.now() - T.started < 216e5)) return false;      // a lesson that runs past midnight is still one lesson
-    if (was) { T.base = { t: {}, s: {}, used: { ...T.used } }; for (const st of UNIT.stages) T.base.t[st.id] = sigT(st); for (const k of roster()) T.base.s[k] = as(k, () => Object.fromEntries(UNIT.stages.map(st => [st.id, sigS(st)]))); T.play = {}; T.pic = null; for (const c of Object.values(T.cd || {})) c.sent = c.reveal = false; T.started = T.stopped = T.finStop = T.closed = 0; T.recName = T.recAt = ''; T.rec = (T.rec || {}).course === undefined ? {} : { course: T.rec.course }; }
+    if (was) { T.base = { t: {}, s: {}, used: { ...T.used } }; for (const st of UNIT.stages) T.base.t[st.id] = sigT(st); for (const k of roster()) T.base.s[k] = as(k, () => Object.fromEntries(UNIT.stages.map(st => [st.id, sigS(st)]))); T.play = {}; T.pic = null; for (const c of Object.values(T.cd || {})) c.sent = c.reveal = false; T.stage = null; T.started = T.stopped = T.finStop = T.closed = 0; T.recName = T.recAt = ''; T.rec = (T.rec || {}).course === undefined ? {} : { course: T.rec.course }; }
     T.day = day; save('T', T); return true;
   }
   function stopText() {
@@ -2504,14 +2517,18 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
      without it, or when it can't be reached, the record is downloaded as before. UNIT.folder = the course's own folder inside the chosen one */
   const dirAuto = ROLE === 'teacher' && !!window.showDirectoryPicker && !!window.indexedDB, dirCan = dirAuto && !PANEL, dirKey = UNIT.folder ? 'courses' : room; let dirH = null;
   const idb = (mode, fn) => new Promise((ok, no) => { const q = indexedDB.open('gcu-folder', 1); q.onupgradeneeded = () => q.result.createObjectStore('h'); q.onerror = () => no(q.error); q.onsuccess = () => { const x = q.result.transaction('h', mode), r = fn(x.objectStore('h')); x.oncomplete = () => { q.result.close(); ok(r.result); }; x.onerror = x.onabort = () => { q.result.close(); no(x.error); }; }; });
-  if (dirAuto) idb('readonly', o => o.get(dirKey)).then(h => { dirH = h || null; auto.known = true; dirSay(); autoTick(true); }).catch(() => { auto.known = true; });
+  // every class of every course uses the same choice, so it must be the real "Course Admin": a course's folder alone, or a folder of old copies with the same names in it, is not accepted
+  const dirOk = h => !UNIT.folder || /^Course Admin( \(\d+\))?$/.test(h.name);
+  if (dirAuto) idb('readonly', o => o.get(dirKey)).then(h => { dirH = h && dirOk(h) ? h : null; auto.known = true; dirSay(); autoTick(true); }).catch(() => { auto.known = true; });
   const dirIn = h => UNIT.folder && h.name !== UNIT.folder ? h.getDirectoryHandle(UNIT.folder) : h;
   const dirName = () => UNIT.folder && dirH.name !== UNIT.folder ? dirH.name + ' \u203a ' + UNIT.folder : dirH.name;
   async function dirPick() {      // true: a folder was chosen, and it is the right one
     let h; try { h = await window.showDirectoryPicker({ id: 'gcu-courses', mode: 'readwrite' }); } catch (e) { return false; }      // closed without a choice
-    try { await dirIn(h); } catch (e) { dirSay('There is no \u201c' + UNIT.folder + '\u201d in \u201c' + h.name + '\u201d.'); return false; }
+    if (!dirOk(h)) { dirNo('Please choose \u201cCourse Admin\u201d itself, not \u201c' + h.name + '\u201d.'); return false; }
+    try { await dirIn(h); } catch (e) { dirNo('There is no \u201c' + UNIT.folder + '\u201d in \u201c' + h.name + '\u201d.'); return false; }
     dirH = h; idb('readwrite', o => o.put(h, dirKey)).catch(() => { }); dirSay(); return true;
   }
+  const dirNo = m => { dirSay(m); if (!$('#dirLine')) recNote('That is not the right folder', '<p>' + esc(m) + '</p><p>The page finds the course\u2019s own folder in it, and the choice then holds for every class.</p>'); };
   function dirSay(msg) {
     const l = $('#dirLine'); if (!l) return;
     l.className = 'fnote dir ' + (dirH && !msg ? 'good' : 'warn');
@@ -2573,7 +2590,7 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
       '': ['idle', 'Record: waiting for answers', 'The page saves the record by itself from the first answer on. Folder: ' + (dirH ? dirName() : '')],
       ok: ['good', (done ? 'Lesson record saved ' : 'Record saved ') + clock5(auto.at), 'In ' + (dirH ? dirName() : '') + (done ? '' : '. The page saves it again whenever something changes')],
       folder: ['warn', PANEL ? 'Record not saved: choose the folder on the teacher page' : 'Record not saved: choose folder', 'The page can\u2019t save the lesson record by itself until you choose the folder'],
-      ask: ['warn', PANEL ? 'Record not saved: allow it on the teacher page' : 'Record not saved: click to allow', 'Chrome asks for the folder again. Click, then choose Allow'],
+      ask: ['warn', PANEL ? 'Record not saved: allow it on the teacher page' : 'Record not saved: click to allow', 'Chrome asks for the folder again. Click here, then choose \u201cAllow on every visit\u201d, and it won\u2019t ask again'],
       less: ['warn', 'Record not saved: click to see why', 'Today\u2019s file in the folder has more answers than this page'],
       err: ['warn', 'Record not saved: try again', 'The folder could not be reached. Is Google Drive running?'],
       none: ['warn', 'Record: save it at the end', 'This browser can\u2019t save by itself. Use Chrome on the computer, or press \u201cSave lesson record\u201d at the end']
@@ -2724,7 +2741,7 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
     if (ROLE === 'teacher' && VER && cur !== '*' && R.ver > VER && Date.now() - rAt < 9000 && !$('#newer')) { const nb = document.createElement('div'); nb.id = 'newer'; nb.className = 'twice'; nb.innerHTML = 'The student has a newer version of this lesson. <button type="button" class="btn">Reload this page</button>'; document.body.insertBefore(nb, $('#videoHost')); $('button', nb).onclick = () => location.replace(location.pathname + '?u=' + R.ver + location.hash); }
     if (ROLE === 'teacher') { const c = $('#clock'); if (c) { c.textContent = T.started ? mmss(((T.stopped || Date.now()) - T.started) / 1000) : '0:00'; c.classList.toggle('stopped', !!T.stopped); c.title = T.stopped ? 'The clock is stopped' : 'Time since the start of the lesson'; } }
   }
-  setInterval(() => { if (ROLE === 'teacher' && !passive && !waiting && newDay()) paint(); paintStatus(); if (ROLE === 'teacher') fillAll(); else gmRefresh(); }, 1000);
+  setInterval(() => { if (ROLE === 'teacher' && !passive && !waiting && newDay()) { viewId = firstView(); finishing = false; paint(); } paintStatus(); if (ROLE === 'teacher') fillAll(); else gmRefresh(); }, 1000);
   /* a recording for a listening task: locked like the texts, opened with the key in the link. The bar stands outside #app, so that it plays on when the page is drawn again */
   const AUD = { id: '', url: {} };
   async function audioFor(st) {
