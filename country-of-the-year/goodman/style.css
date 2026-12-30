@@ -913,3 +913,8 @@ body.teacher .top.fit3 .toptools{display:flex;grid-column:1/-1;order:9;flex-wrap
 /* with the name and the Join button on the cover there is less room, so the letters grow less */
 .cvr:has(.cvgo) .cvtxt h1{font-size:clamp(28px,calc(7.4cqw*min(var(--g),1.02)),96px)}.cvr:has(.cvgo) .cvs{font-size:clamp(14px,calc(2.1cqw*min(var(--g),1.2)),30px)}.cvr:has(.cvgo) .cvk{font-size:clamp(10px,calc(1.4cqw*min(var(--g),1.2)),20px)}
 .cover .jn{flex-wrap:wrap;gap:4px 10px}.cover .jn input{max-width:100%;min-width:0}
+/* the neutral look: a dark blue band at the top, like the Textbook Projector's (Sándor's yes, 30 Dec 2026) */
+body.brand-neutral .top{background:#1D3354;border-bottom-color:#2B5C9E}
+body.brand-neutral .top>.unit,body.brand-neutral .top>.clock,body.brand-neutral .top .cnt,body.brand-neutral .top .zp,body.brand-neutral .top>.who{color:#fff}
+body.brand-neutral .top>.menu{border-color:#fff}
+body.brand-neutral .top :focus-visible{outline:3px solid #FFC58F;outline-offset:2px}

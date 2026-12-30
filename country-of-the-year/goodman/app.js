@@ -1123,7 +1123,25 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
     if (!mbus) { const cp = actx.createDynamicsCompressor(); mbus = actx.createGain(); mbus.gain.value = 1; mbus.connect(cp); cp.connect(actx.destination); }
     return mbus;
   }
-  function hush() { if (!mbus) return; const b = mbus; mbus = null; try { b.gain.setTargetAtTime(0, actx.currentTime, .07); setTimeout(() => b.disconnect(), 700); } catch (e) { } }
+  // real applause with a few cheers (public domain recordings, see looks/applause licence.txt); until it is loaded, the claps made from noise
+  const CLAP = 'looks/applause.mp3'; let clapAb = null, clapBuf = null, clapEl = null, clapT = 0;
+  function clapLoad() {
+    if (clapEl || !player1()) return;
+    try { clapEl = new Audio(CLAP); clapEl.preload = 'auto'; } catch (e) { return; }
+    if (/^http/.test(location.protocol)) fetch(CLAP).then(x => x.ok ? x.arrayBuffer() : null).then(b => { clapAb = b; if (b && actx) return clapDec(); }).catch(() => { });
+  }
+  function clapDec() { return clapBuf ? Promise.resolve(clapBuf) : actx.decodeAudioData(clapAb.slice(0)).then(b => (clapBuf = b)); }
+  function clapPlay(at, d, v, out) {
+    const len = Math.min(4.5, d + 1), vol = Math.min(1, v * 5);
+    if (clapAb) {
+      clapDec().then(b => { const n = actx.createBufferSource(), g = actx.createGain(), a = Math.max(at, actx.currentTime); n.buffer = b; g.gain.setValueAtTime(vol, a); g.gain.setValueAtTime(vol, a + len * .55); g.gain.linearRampToValueAtTime(.0001, a + len); n.connect(g); g.connect(out); n.start(a); n.stop(a + len + .05); }).catch(() => { clapAb = null; });
+      return true;
+    }
+    if (/^http/.test(location.protocol) || !clapEl || clapEl.error || clapEl.readyState < 2) return false;
+    clearTimeout(clapT); clapT = setTimeout(() => { try { clapEl.currentTime = 0; clapEl.volume = vol; const q = clapEl.play(); if (q && q.catch) q.catch(() => { }); clapT = setTimeout(() => clapEl.pause(), len * 1000); } catch (e) { } }, Math.max(0, (at - actx.currentTime) * 1000));
+    return true;
+  }
+  function hush() { clearTimeout(clapT); try { if (clapEl) clapEl.pause(); } catch (e) { } if (!mbus) return; const b = mbus; mbus = null; try { b.gain.setTargetAtTime(0, actx.currentTime, .07); setTimeout(() => b.disconnect(), 700); } catch (e) { } }
   function play(fn) {
     if (!player1() || !sndOn()) return; const out = bus(); if (!out) return;
     if (!nbuf) { nbuf = actx.createBuffer(1, actx.sampleRate * 2, actx.sampleRate); const d = nbuf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1; }
@@ -1137,7 +1155,7 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
       drum: (t, v) => { n(150, t, .28, v, 'sine', { to: 48, in: .12 }); z(t, .07, v * .5, 'lowpass', 900); },
       snare: (t, v) => { z(t, .13, v, 'highpass', 1400); n(210, t, .08, v * .5, 'triangle'); },
       crash: (t, v, d) => z(t, d || 1.3, v, 'highpass', 5200, 3000, .5),
-      claps: (t, d, v) => { for (let k = 0; k < d * 42; k++) { const u = Math.random(); z(t + u * d, .035 + Math.random() * .03, v * (.4 + Math.random() * .6) * Math.min(1, 2.4 * (1 - u) + .15), 'bandpass', 900 + Math.random() * 1500, 0, 1.6, .003); } },
+      claps: (t, d, v) => { if (clapPlay(T0 + t, d, v, out)) return; for (let k = 0; k < d * 42; k++) { const u = Math.random(); z(t + u * d, .035 + Math.random() * .03, v * (.4 + Math.random() * .6) * Math.min(1, 2.4 * (1 - u) + .15), 'bandpass', 900 + Math.random() * 1500, 0, 1.6, .003); } },
       whoosh: (t, d, v) => z(t, d, v, 'bandpass', 350, 2600, 1.1, d * .55) };
     try { fn(S); } catch (e) { }
   }
@@ -1610,6 +1628,7 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
     const fresh = !phase && box._id === id && D.v.length > (box._v || 0) ? D.v.length - 1 : -1, newDef = box._id !== id || box._cur !== D.cur || !!box._ph;
     const sentNow = !phase && box._id === id && D.fmt === 'match' && D.done && !box._done;
     if (D.fmt === 'roulette') { rlPreload(); if (live && !rsfxEl.roll) try { rsfxEl.roll = new Audio(RSFX.roll); rsfxEl.roll.preload = 'auto'; } catch (e) { } }
+    if (live) clapLoad();
     if (live && s.go === false) scoreLoad(look);
     const dealt = D.fmt === 'bet' && !!s.bet && box._bet !== s.bet[0];
     box.innerHTML = '<div class="gm look-' + look + (mode === 'preview' ? ' ro' : '') + (s.go === false && !ended ? ' pre' : '') + (phase ? ' ph ph-' + phase.k : box._ph && box._ph !== 'lock' ? ' come' : '') + '" data-fmt="' + D.fmt + '">' + (ANIM['fx' + look] ? '<canvas class="gfx" data-art="fx' + look + '" aria-hidden="true"></canvas>' : '') + gmHtml(st, s, vd, D, ended, { fresh, newDef, late, look, phase, dealt, ro: mode === 'preview', pose: box._pose }) + '</div>';
