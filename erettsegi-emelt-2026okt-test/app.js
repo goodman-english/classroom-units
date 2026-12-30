@@ -603,7 +603,7 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
   const moveOn = () => MIRROR ? MV.mov : !CALM.matches || localStorage.getItem('gcu:move') === '1';
   const calmSet = () => document.documentElement.classList.toggle('calm', !moveOn());
   calmSet();
-  // W: how the round stands, so that the picture can grow with it (a lantern, a star, a balloon, a lit window for each right answer)
+  // W: how the round stands, so that the picture can grow with it (a lamp, a star, a balloon, a lit window for each right answer)
   let W = { id: '', n: 12, ok: 0, at: 0, q: 0, pts: 100, ph: '', phAt: 0, ms: 1 };
   function worldSet(id, D, s, grow) {
     const ok = grow || W.id !== id ? D.got : W.ok, was = W;
@@ -616,16 +616,35 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
   const layer = {};      // still parts of a picture are drawn once and kept
   const kept = (key, w, h, draw) => { const k = key + Math.round(w) + 'x' + Math.round(h); if (layer[key] && layer[key].k === k) return layer[key].cv; const cv = document.createElement('canvas'), d = Math.min(2, window.devicePixelRatio || 1); cv.width = Math.round(w * d); cv.height = Math.round(h * d); const c = cv.getContext('2d'); c.scale(d, d); draw(c); layer[key] = { k, cv }; return cv; };
 
-  ANIM.fxlibrary = (c, w, h, t) => {      // golden dust in the lamp light; a lantern lights up for every right answer
+  /* The lamps of the library: hanging brass lamps made in 3D (tools/lamps-library.py), the twins of the two table lamps in the picture. One lamp for each question, lit by a right answer.
+     looks/lamps-library.webp: left unlit, right lit, 220 px each; the shade is 206 px wide, its chain repeats every 33 px. The lamps hang in the free strip above the question, never behind words. */
+  let lampImg = null; const lampAt = { k: '', top: 0, from: 0, t: 0 };
+  function lampRoom(c, w, h) {
+    const k = Math.round(w) + 'x' + Math.round(h), cv = c.canvas, gm = cv.parentElement, q = gm && !gm.classList.contains('ph') ? gm.querySelector('.gq .gdef,.gband,.gmatch') : null, now = Date.now();
+    if (q && (lampAt.k !== k || now - lampAt.t > 300)) {
+      const r = cv.getBoundingClientRect(), f = h / (r.height || 1), low = [...gm.querySelectorAll('.gmh,.gmi')].reduce((m, e) => { const b = e.getBoundingClientRect(); return b.height > 4 ? Math.max(m, b.bottom) : m; }, r.top);
+      Object.assign(lampAt, { k, t: now, top: (q.getBoundingClientRect().top - r.top) * f, from: (low - r.top) * f });
+    }
+    return lampAt.k === k && lampAt.top ? lampAt : { top: h * .3, from: h * .07 };
+  }
+  ANIM.fxlibrary = (c, w, h, t) => {      // golden dust in the lamp light; a lamp lights up for every right answer
     c.clearRect(0, 0, w, h); const wide = w >= 620;
-    for (let i = 0; i < W.n; i++) {
-      const x = slot(i, W.n, w) + Math.sin(t * .6 + i) * 2, y = h * (.07 + .2 * Math.abs(Math.sin(i * 2.4 + .7))) + 26, r = Math.min(wide ? 15 : 9, w / W.n * .32), g = grown(i), fl = .85 + .15 * Math.sin(t * 9 + i * 3);
-      c.strokeStyle = 'rgba(200,160,80,.55)'; c.lineWidth = 1; c.beginPath(); c.moveTo(x, 0); c.lineTo(x, y - r * 1.5); c.stroke();
-      if (g) { c.globalCompositeOperation = 'lighter'; glow(c, x, y, r * (4.4 + 3.5 * Math.sin(Math.PI * clamp01(ago(W.at) / 1.4)) * (i >= W.was ? 1 : 0)) * fl, '255,190,90', .55 * g); c.globalCompositeOperation = 'source-over'; }
-      c.fillStyle = g ? 'rgba(255,214,130,' + (.25 + .6 * g) + ')' : 'rgba(30,45,38,.75)'; c.strokeStyle = '#B98A3A'; c.lineWidth = Math.max(1.2, r * .16);
-      c.beginPath(); c.moveTo(x - r * .55, y - r); c.lineTo(x + r * .55, y - r); c.lineTo(x + r * .8, y + r); c.lineTo(x - r * .8, y + r); c.closePath(); c.fill(); c.stroke();
-      c.fillStyle = '#B98A3A'; c.beginPath(); c.moveTo(x - r * .75, y - r); c.lineTo(x, y - r * 1.65); c.lineTo(x + r * .75, y - r); c.fill(); c.fillRect(x - r, y + r, r * 2, r * .3);
-      if (g) { c.fillStyle = '#FFF6D0'; c.beginPath(); c.ellipse(x, y + r * .15, r * .2, r * .5 * fl * g, 0, 0, TAU); c.fill(); } else { c.fillStyle = 'rgba(240,226,190,.5)'; c.fillRect(x - r * .14, y + r * .3, r * .28, r * .65); }
+    if (!lampImg) { lampImg = new Image(); lampImg.src = 'looks/lamps-library.webp'; }
+    const im = lampImg, room = lampRoom(c, w, h), sp = w * (wide ? .6 : .86) / W.n, free = room.top - room.from - (wide ? 14 : 6), two = free > sp * 1.5;
+    if (im.complete && im.naturalWidth) for (let pass = 0; pass < 2; pass++) for (let i = 0; i < W.n; i++) {
+      const near = i % 2; if (near !== pass) continue;      // every second lamp hangs further back: smaller, higher and drawn first
+      const s = two ? Math.min(104, sp * (near ? 1.32 : 1.08)) : Math.min(sp * .9, Math.max(16, free * 1.2)), z = s / 206, tall = 146 * z, slack = Math.max(0, free - tall);
+      const x = slot(i, W.n, w), y = room.top - (wide ? 14 : 6) - tall - (two ? slack * (near ? .3 * Math.abs(Math.sin(i * 1.9 + .4)) : .52 + .4 * Math.abs(Math.sin(i * 2.3 + 1))) : slack * .3 * (near ? 0 : 1)), g = grown(i), fl = .96 + .04 * Math.sin(t * 5 + i * 3);
+      c.save(); c.translate(x, 0); c.rotate(Math.sin(t * .55 + i * 1.7) * .006); c.imageSmoothingQuality = 'high';
+      const lamp = off => { c.drawImage(im, off, 189, 220, 171, -110 * z, y - z, 220 * z, 171 * z); for (let u = y; u > -33 * z; u -= 33 * z) c.drawImage(im, off + 85, 157, 50, 33, -25 * z, u - 33 * z, 50 * z, 33 * z + .4); };
+      c.globalAlpha = 1; lamp(0);
+      if (g) {
+        c.globalAlpha = g; lamp(220); c.globalAlpha = 1; c.globalCompositeOperation = 'lighter';
+        const by = y + 128 * z, up = i >= W.was ? Math.sin(Math.PI * clamp01(ago(W.at) / 1.4)) : 0;
+        glow(c, 0, by, s * (.95 + .9 * up) * fl, '255,176,84', .42 * g); glow(c, 0, by, s * .3 * fl, '255,226,170', .7 * g);
+        c.globalCompositeOperation = 'source-over';
+      }
+      c.restore();
     }
     c.globalCompositeOperation = 'lighter';
     const m = W.ph && W.ph !== 'lock' ? 60 : 34;
@@ -751,8 +770,14 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
     return '<span class="g"><b class="n">' + esc(n) + '</b><input data-f="' + esc(n) + '" class="' + (wide ? 'wide' : '') + '" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"' + (mode !== 'student' ? ' readonly tabindex="-1"' : '') + '><span class="key" data-k="' + esc(n) + '"></span></span>';
   }
   const exHtml = (n, w) => '<span class="g ex"><b class="n">' + esc(n) + '</b><span class="exw">' + esc(w) + '</span></span>';
+  /* A comma (or a full stop, a closing bracket, a quotation mark) never starts a line: whatever touches a gap stays on the gap's line.
+     Every sentence with a gap goes through glue(): textWithGaps for {5}, oneGap for ___ */
+  const PRE = '((?:&quot;|&#39;|[(\\[\u201c\u2018\u201e$\u00a3\u20ac])*)', POST = '((?:&quot;|&#39;|[.,;:!?)\\]\u201d\u2019%\u2026\u2013\u2014-])*)';
+  const glue = (a, gap, b) => a || b ? '<span class="nb">' + a + gap + b + '</span>' : gap;
+  const snug = s => s.replace(/(___|\})[ \u00a0]+(?=[,;:!?)]|\.(?!\.))/g, '$1');      // and no space between a gap and its comma or full stop
+  const oneGap = (html, gap) => snug(html).replace(new RegExp(PRE + '___' + POST), (m, a, b) => glue(a, gap, b));
   function textWithGaps(text, mode, gapFn) {
-    return esc(text).replace(/\{(\d+)(?::([^}]*))?\}/g, (m, n, w) => w ? exHtml(n, w) : gapFn(n));
+    return snug(esc(text)).replace(new RegExp(PRE + '\\{(\\d+)(?::([^}]*))?\\}' + POST, 'g'), (m, a, n, w, b) => glue(a, w ? exHtml(n, w) : gapFn(n), b));
   }
   const RATE = ['Not yet', 'With help', 'Mostly', 'Easily'], CAN = ['not yet', 'with help', 'well'];
   const rich = t => esc(t).replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>');
@@ -772,7 +797,7 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
     if (st.type === 'gaps' && st.layout === 'list') {
       h += '<ol class="lines">' + st.lines.map(line => {
         const m = line.match(/^\{(\d+)(?::([^}]*))?\}\s*(.*)$/), n = m[1], ex = m[2];
-        return '<li class="' + (ex ? 'exline' : '') + '"><b class="n">' + n + '</b><span>' + esc(m[3]).replace('___', ex ? '<span class="exw">' + esc(ex) + '</span>' : '<input data-f="' + n + '" class="mid" autocomplete="off" autocapitalize="off" spellcheck="false"' + (mode !== 'student' ? ' readonly tabindex="-1"' : '') + '><span class="key" data-k="' + n + '"></span>') + '</span>' + (!ex && st.choices && st.choices[n] ? '<div class="chips">' + st.choices[n].map((w, i) => '<button type="button" class="opt" data-pick="' + n + '" data-w="' + esc(w) + '"><i>' + 'ABC'[i] + '</i> ' + esc(w) + '</button>').join('') + '</div>' : '') + '</li>';
+        return '<li class="' + (ex ? 'exline' : '') + '"><b class="n">' + n + '</b><span>' + oneGap(esc(m[3]), ex ? '<span class="exw">' + esc(ex) + '</span>' : '<input data-f="' + n + '" class="mid" autocomplete="off" autocapitalize="off" spellcheck="false"' + (mode !== 'student' ? ' readonly tabindex="-1"' : '') + '><span class="key" data-k="' + n + '"></span>') + '</span>' + (!ex && st.choices && st.choices[n] ? '<div class="chips">' + st.choices[n].map((w, i) => '<button type="button" class="opt" data-pick="' + n + '" data-w="' + esc(w) + '"><i>' + 'ABC'[i] + '</i> ' + esc(w) + '</button>').join('') + '</div>' : '') + '</li>';
       }).join('') + '</ol>';
     }
     if (st.type === 'gaps' && st.layout === 'text' && !st.passage) h += '<p class="txt">' + textWithGaps(st.text, mode, n => gapHtml(n, mode)) + '</p>';
@@ -781,7 +806,7 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
       h += '<div class="duo bank"><p class="txt">' + textWithGaps(st.text, mode, n => '<span class="g"><b class="n">' + n + '</b><span class="bgap" data-bg="' + n + '"' + (mode === 'student' ? ' role="button" tabindex="0" aria-label="Gap ' + n + '"' : '') + '></span><span class="key" data-kb="' + n + '"></span></span>') + '</p><div class="blist"><p class="bhint">' + (mode === 'student' ? 'Tap a gap, then choose a letter.' : 'The letters') + '<button type="button" class="bclose" data-bclose aria-label="Close the list">\u2715</button></p>' +
         st.bank.map(([L, w]) => '<button type="button" class="opt" data-bl="' + L + '"' + (mode === 'student' ? '' : ' disabled') + '><i>' + L + '</i> <span>' + esc(w) + '</span></button>').join('') + '</div></div>';
     }
-    if (st.type === 'two') h += '<ol class="lines two">' + st.items.map(it => { let k = 0; return '<li class="' + (it.ex ? 'exline' : '') + '"><b class="n">' + it.id + '</b><span>' + esc(it.text).replace(/\{([^}]*)\}/g, (m, w) => w ? '<span class="exw">' + w + '</span>' : '<input data-f="' + it.id + 'abc'[k++] + '" class="mid" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"' + (mode !== 'student' ? ' readonly tabindex="-1"' : '') + '>') + (it.ex ? '' : ' <span class="key" data-k="' + it.id + '"></span>') + '</span></li>'; }).join('') + '</ol>';
+    if (st.type === 'two') h += '<ol class="lines two">' + st.items.map(it => { let k = 0; return '<li class="' + (it.ex ? 'exline' : '') + '"><b class="n">' + it.id + '</b><span>' + snug(esc(it.text)).replace(new RegExp(PRE + '\\{([^}]*)\\}' + POST, 'g'), (m, pre, w, post) => glue(pre, w ? '<span class="exw">' + w + '</span>' : '<input data-f="' + it.id + 'abc'[k++] + '" class="mid" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"' + (mode !== 'student' ? ' readonly tabindex="-1"' : '') + '>', post)) + (it.ex ? '' : ' <span class="key" data-k="' + it.id + '"></span>') + '</span></li>'; }).join('') + '</ol>';
     if (st.type === 'lines') h += '<ol class="lines xw">' + st.items.map(it => '<li class="' + (it.ex ? 'exline' : '') + '"' + (it.ex ? '' : ' data-xl="' + it.id + '"') + '><b class="n">' + esc(it.id) + '</b><span>' + (it.ex ? esc(it.text) + (it.ans ? ' <span class="exw">' + (it.ans === '\u2713' ? '\u2713 Correct' : '\u2717 Incorrect: ' + esc(it.ans)) + '</span>' : '') : it.words.map(([a, w, z]) => '<span class="nb">' + esc(a) + '<button type="button" class="wd" data-f="' + it.id + '" data-v="' + esc(w) + '">' + esc(w) + '</button>' + esc(z) + '</span>').join(' ') + ' <span class="xb"><button type="button" class="xbt" data-f="' + it.id + '" data-v="\u2713">\u2713 Correct</button><button type="button" class="xbt" data-x="' + it.id + '" data-v="\u2717">\u2717 Incorrect</button><span class="xsay" hidden></span></span> <span class="key" data-k="' + it.id + '"></span>') + '</span></li>').join('') + '</ol>';
     if (st.type === 'mcq') {
       h += '<p class="txt">' + textWithGaps(st.text, mode, n => '<span class="g"><b class="n">' + n + '</b><span class="pick" data-show="' + n + '">&nbsp;</span>' + (n === '0' ? '' : '<span class="key" data-kw="' + n + '"></span>') + '</span>') + '</p>' + '<p class="pophint">' + (mode === 'teacher' ? 'Click a gap to see its four options, then an option to see if it is right.' : 'Click a gap to see its four options.') + '</p>' + '<div class="opts' + (mode === 'student' ? ' pop' : ' tlist') + '">';
@@ -794,9 +819,9 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
       h += '</div>';
     }
     if (st.type === 'kwt') {
-      h += '<ol class="kwt">' + st.items.map(it => '<li class="' + (it.example ? 'exline' : '') + '"><b class="n">' + it.id + '</b><div><p>' + esc(it.first) + '</p><p><span class="cap">' + esc(it.word) + '</span></p><p class="second">' + esc(it.before) + ' ' +
-        (it.example ? '<span class="exw">' + esc(it.example) + '</span>' : '<input data-f="' + it.id + '" class="wide" autocomplete="off" autocapitalize="off" spellcheck="false"' + (mode !== 'student' ? ' readonly tabindex="-1"' : '') + '><span class="key" data-k="' + it.id + '"></span>') +
-        ' ' + esc(it.after) + (mode === 'teacher' && !it.example ? ' <span class="adj" data-adj="' + it.id + '"><button type="button" data-d="-1" title="one mark less">−</button><b></b><button type="button" data-d="1" title="one mark more">+</button></span>' : '') + '</p></div></li>').join('') + '</ol>';
+      h += '<ol class="kwt">' + st.items.map(it => '<li class="' + (it.example ? 'exline' : '') + '"><b class="n">' + it.id + '</b><div><p>' + esc(it.first) + '</p><p><span class="cap">' + esc(it.word) + '</span></p><p class="second">' + esc(it.before) + ' ' + ((a, gap) => { const m = a.match(new RegExp('^\\s*(?=[.,;:!?)\u2026])' + POST + '(.*)$', 's')); return m ? glue('', gap, m[1]) + m[2] : gap + ' ' + a; })(esc(it.after),
+        it.example ? '<span class="exw">' + esc(it.example) + '</span>' : '<input data-f="' + it.id + '" class="wide" autocomplete="off" autocapitalize="off" spellcheck="false"' + (mode !== 'student' ? ' readonly tabindex="-1"' : '') + '><span class="key" data-k="' + it.id + '"></span>') +
+        (mode === 'teacher' && !it.example ? ' <span class="adj" data-adj="' + it.id + '"><button type="button" data-d="-1" title="one mark less">−</button><b></b><button type="button" data-d="1" title="one mark more">+</button></span>' : '') + '</p></div></li>').join('') + '</ol>';
     }
     if (st.type === 'claims') {
       h += '<ol class="claims">' + st.items.map(it => '<li><p>' + esc(it.text) + '</p><div class="side"><button type="button" class="opt" data-f="' + it.id + 'c" data-v="yes">Convinced</button><button type="button" class="opt" data-f="' + it.id + 'c" data-v="no">Not convinced</button></div><input data-f="' + it.id + 'r" class="full" placeholder="Because …" autocomplete="off"' + (mode !== 'student' ? ' readonly' : '') + '></li>').join('') + '</ol>';
@@ -1123,7 +1148,25 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
     if (!mbus) { const cp = actx.createDynamicsCompressor(); mbus = actx.createGain(); mbus.gain.value = 1; mbus.connect(cp); cp.connect(actx.destination); }
     return mbus;
   }
-  function hush() { if (!mbus) return; const b = mbus; mbus = null; try { b.gain.setTargetAtTime(0, actx.currentTime, .07); setTimeout(() => b.disconnect(), 700); } catch (e) { } }
+  // real applause with a few cheers (public domain recordings, see looks/applause licence.txt); until it is loaded, the claps made from noise
+  const CLAP = 'looks/applause.mp3'; let clapAb = null, clapBuf = null, clapEl = null, clapT = 0;
+  function clapLoad() {
+    if (clapEl || !player1()) return;
+    try { clapEl = new Audio(CLAP); clapEl.preload = 'auto'; } catch (e) { return; }
+    if (/^http/.test(location.protocol)) fetch(CLAP).then(x => x.ok ? x.arrayBuffer() : null).then(b => { clapAb = b; if (b && actx) return clapDec(); }).catch(() => { });
+  }
+  function clapDec() { return clapBuf ? Promise.resolve(clapBuf) : actx.decodeAudioData(clapAb.slice(0)).then(b => (clapBuf = b)); }
+  function clapPlay(at, d, v, out) {
+    const len = Math.min(4.5, d + 1), vol = Math.min(1, v * 5);
+    if (clapAb) {
+      clapDec().then(b => { const n = actx.createBufferSource(), g = actx.createGain(), a = Math.max(at, actx.currentTime); n.buffer = b; g.gain.setValueAtTime(vol, a); g.gain.setValueAtTime(vol, a + len * .55); g.gain.linearRampToValueAtTime(.0001, a + len); n.connect(g); g.connect(out); n.start(a); n.stop(a + len + .05); }).catch(() => { clapAb = null; });
+      return true;
+    }
+    if (/^http/.test(location.protocol) || !clapEl || clapEl.error || clapEl.readyState < 2) return false;
+    clearTimeout(clapT); clapT = setTimeout(() => { try { clapEl.currentTime = 0; clapEl.volume = vol; const q = clapEl.play(); if (q && q.catch) q.catch(() => { }); clapT = setTimeout(() => clapEl.pause(), len * 1000); } catch (e) { } }, Math.max(0, (at - actx.currentTime) * 1000));
+    return true;
+  }
+  function hush() { clearTimeout(clapT); try { if (clapEl) clapEl.pause(); } catch (e) { } if (!mbus) return; const b = mbus; mbus = null; try { b.gain.setTargetAtTime(0, actx.currentTime, .07); setTimeout(() => b.disconnect(), 700); } catch (e) { } }
   function play(fn) {
     if (!player1() || !sndOn()) return; const out = bus(); if (!out) return;
     if (!nbuf) { nbuf = actx.createBuffer(1, actx.sampleRate * 2, actx.sampleRate); const d = nbuf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1; }
@@ -1137,7 +1180,7 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
       drum: (t, v) => { n(150, t, .28, v, 'sine', { to: 48, in: .12 }); z(t, .07, v * .5, 'lowpass', 900); },
       snare: (t, v) => { z(t, .13, v, 'highpass', 1400); n(210, t, .08, v * .5, 'triangle'); },
       crash: (t, v, d) => z(t, d || 1.3, v, 'highpass', 5200, 3000, .5),
-      claps: (t, d, v) => { for (let k = 0; k < d * 42; k++) { const u = Math.random(); z(t + u * d, .035 + Math.random() * .03, v * (.4 + Math.random() * .6) * Math.min(1, 2.4 * (1 - u) + .15), 'bandpass', 900 + Math.random() * 1500, 0, 1.6, .003); } },
+      claps: (t, d, v) => { if (clapPlay(T0 + t, d, v, out)) return; for (let k = 0; k < d * 42; k++) { const u = Math.random(); z(t + u * d, .035 + Math.random() * .03, v * (.4 + Math.random() * .6) * Math.min(1, 2.4 * (1 - u) + .15), 'bandpass', 900 + Math.random() * 1500, 0, 1.6, .003); } },
       whoosh: (t, d, v) => z(t, d, v, 'bandpass', 350, 2600, 1.1, d * .55) };
     try { fn(S); } catch (e) { }
   }
@@ -1366,9 +1409,10 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
   // the student's game screen (also drawn, switched off, in the teacher's "Student view")
   function gmHtml(st, s, vd, D, ended, x) {
     const fmt = D.fmt, N = D.N, defs = st.game.defs, k = (vd && vd.k) || {};
-    const look = x.look, clue = d => { const g = st.game.gaps && st.game.gaps[d]; return g ? esc(g).replace('___', '<span class="ggap"></span>') : esc(defs[d]); };
+    const look = x.look, clue = d => { const g = st.game.gaps && st.game.gaps[d]; return '<span class="gcue">' + (g ? oneGap(esc(g), '<span class="ggap"></span>') : esc(defs[d])) + '</span>'; };
+    const gapN = defs.filter((_, d) => st.game.gaps && st.game.gaps[d]).length, FIT = 'matches the definition', gi = d => GF[fmt][1].replace(FIT, d == null ? (!gapN ? FIT : gapN === N ? 'completes the sentence' : 'fits') : st.game.gaps && st.game.gaps[d] ? 'completes the sentence' : FIT);      // the instruction names what the student really sees
     const mv = (MIRROR ? MV.cal : CALM.matches) ? '<button type="button" class="gsnd" data-g="move" title="This device asks pages to keep still. Switch it on to see the games move.">Movement: ' + (moveOn() ? 'on' : 'off') + '</button>' : '';
-    if (s.go === false && !ended) return '<div class="gopen">' + (look === 'cards' ? '<div class="gfan" aria-hidden="true">' + [0, 1, 2, 3].map(i => '<span class="c' + i + '">' + faceImg('', i) + '</span>').join('') + '</div>' : '') + '<p class="go1">' + (fmt === 'show' ? 'The Word Show' : GF[fmt][0]) + '</p><p class="go2">' + GF[fmt][1] + '</p><div class="gobtn"><button type="button" class="btn pri big gstart" data-g="start">Start playing</button><button type="button" class="gsnd" data-g="snd" title="Sound on or off">Sound: ' + (sndOn() || (MIRROR && MV.snd) ? 'on' : 'off') + '</button>' + mv + '</div></div>';
+    if (s.go === false && !ended) return '<div class="gopen">' + (look === 'cards' ? '<div class="gfan" aria-hidden="true">' + [0, 1, 2, 3].map(i => '<span class="c' + i + '">' + faceImg('', i) + '</span>').join('') + '</div>' : '') + '<p class="go1">' + (fmt === 'show' ? 'The Word Show' : GF[fmt][0]) + '</p><p class="go2">' + (fmt === 'quiz' || fmt === 'wheel' ? gi() : GF[fmt][1]) + '</p><div class="gobtn"><button type="button" class="btn pri big gstart" data-g="start">Start playing</button><button type="button" class="gsnd" data-g="snd" title="Sound on or off">Sound: ' + (sndOn() || (MIRROR && MV.snd) ? 'on' : 'off') + '</button>' + mv + '</div></div>';
     const curD = isQ(fmt) ? (s.ack < N ? s.order[s.ack] : null) : isWh(fmt) ? s.cur : D.cur;
     const dots = (fmt === 'match' ? defs.map((_, i) => D.res[i] === 1 ? 'ok' : D.res[i] === 0 ? 'no' : s.place[i] ? 'cur' : '') : s.order.map(d => D.res[d] === 1 ? 'ok' : D.res[d] === 0 ? 'no' : d === curD ? 'cur' : '')).map(c => '<i class="' + c + '"></i>').join('');
     const head = mid => '<div class="gmh"><b class="gmt">' + GF[fmt][0] + '</b><span class="gmp">' + mid + '</span><span class="gdots" aria-hidden="true">' + dots + '</span><span class="gms' + (x.fresh >= 0 && D.pts !== undefined ? ' hit' : '') + '">' + (D.pts === undefined ? 'Score ' + D.got + ' / ' + N : (fmt === 'bet' ? D.pts + (D.pts === 1 ? ' chip' : ' chips') : D.pts + ' points')) + '</span><button type="button" class="gsnd" data-g="snd" title="Sound on or off">Sound: ' + (sndOn() || (MIRROR && MV.snd) ? 'on' : 'off') + '</button>' + mv + '</div>';
@@ -1413,13 +1457,13 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
     };
     const qpanel = (d, nextAct, nextLabel) => {
       const t = D.tries[d], pick = t && t[0][0], ver = t ? t[0][1] : null;
-      return '<div class="gq"><p class="gdef' + (x.newDef ? ' in' : '') + '">' + clue(d) + '</p><div class="gopts">' + st.game.quiz[d].map((w, i) =>
+      return '<div class="gq"><p class="gdef' + (x.newDef ? ' in' : '') + '"><span class="gcol">' + (fmt === 'quiz' ? '<small class="gin">' + gi(d) + '</small>' : '') + clue(d) + '</span></p><div class="gopts">' + st.game.quiz[d].map((w, i) =>
         optHtml(w, i, d, (pick === w ? ' sel' + (ver === 1 ? ' ok' : ver === 0 ? ' no' : '') : '') + (ver === 0 && k[d] === w ? ' right' : ''), t || ended)).join('') + '</div><div class="gfb">' +
         (!t ? '' : ver === -1 ? '<span class="gwait">' + wait + '</span>' : (ver ? '<span class="gok">\u2713 Right</span>' : '<span class="gno">\u2717 Not this time' + (k[d] ? ': it is <b>' + esc(k[d]) + '</b>' : '') + '</span>') + learn(d, pick) + '<button type="button" class="btn pri" data-g="' + nextAct + '">' + nextLabel + '</button>') + '</div></div>';
     };
     if (fmt === 'quiz') {
       if (ended || s.ack >= N) return head('Finished') + summary();
-      return head('Question ' + (s.ack + 1) + ' of ' + N) + '<p class="gmi">' + GF.quiz[1] + '</p>' + qpanel(s.order[s.ack], 'next', s.ack === N - 1 ? 'See my score' : 'Next');
+      return head('Question ' + (s.ack + 1) + ' of ' + N) + '<p class="gmi">' + gi(s.order[s.ack]) + '</p>' + qpanel(s.order[s.ack], 'next', s.ack === N - 1 ? 'See my score' : 'Next');
     }
     if (isShow(fmt)) {
       if (ended || s.ack >= N) return head('Finished') + summary();
@@ -1445,7 +1489,7 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
     if (fmt === 'wheel') {
       if (ended || (D.done && s.cur === null)) return head('Finished') + summary();
       const left = N - Object.keys(D.tries).length;
-      return head(left + ' to go') + '<p class="gmi">' + GF.wheel[1] + '</p><div class="gwheel' + (s.cur !== null && s.landed ? ' q' : '') + '"><div class="gwl"><div class="gwbox"><i class="gwptr"></i>' + wheelSvg(st, s, D) + '</div>' +
+      return head(left + ' to go') + '<p class="gmi">' + gi(s.cur !== null && s.landed ? s.cur : null) + '</p><div class="gwheel' + (s.cur !== null && s.landed ? ' q' : '') + '"><div class="gwl"><div class="gwbox"><i class="gwptr"></i>' + wheelSvg(st, s, D) + '</div>' +
         (s.cur === null ? '<button type="button" class="btn pri big" data-g="spin">Spin</button>' : '') + '</div><div class="gwr">' +
         (s.cur === null ? '<p class="gwmsg">Spin the wheel. The clue it stops on is yours.</p>' : !s.landed ? '<p class="gwmsg">\u2026</p>' : qpanel(s.cur, D.done ? 'next' : 'spin', D.done ? 'See my score' : 'Spin again')) + '</div></div>';
     }
@@ -1610,6 +1654,7 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
     const fresh = !phase && box._id === id && D.v.length > (box._v || 0) ? D.v.length - 1 : -1, newDef = box._id !== id || box._cur !== D.cur || !!box._ph;
     const sentNow = !phase && box._id === id && D.fmt === 'match' && D.done && !box._done;
     if (D.fmt === 'roulette') { rlPreload(); if (live && !rsfxEl.roll) try { rsfxEl.roll = new Audio(RSFX.roll); rsfxEl.roll.preload = 'auto'; } catch (e) { } }
+    if (live) clapLoad();
     if (live && s.go === false) scoreLoad(look);
     const dealt = D.fmt === 'bet' && !!s.bet && box._bet !== s.bet[0];
     box.innerHTML = '<div class="gm look-' + look + (mode === 'preview' ? ' ro' : '') + (s.go === false && !ended ? ' pre' : '') + (phase ? ' ph ph-' + phase.k : box._ph && box._ph !== 'lock' ? ' come' : '') + '" data-fmt="' + D.fmt + '">' + (ANIM['fx' + look] ? '<canvas class="gfx" data-art="fx' + look + '" aria-hidden="true"></canvas>' : '') + gmHtml(st, s, vd, D, ended, { fresh, newDef, late, look, phase, dealt, ro: mode === 'preview', pose: box._pose }) + '</div>';
@@ -1927,7 +1972,7 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
           if (was && !e.target.closest('.optrow.open')) { was.classList.remove('open'); $$('.gapsp', stage).forEach(x => x.remove()); }
           if (row && row !== was && pk.dataset.show !== '0') {
             row.classList.add('open');
-            const sp = document.createElement('span'); sp.className = 'gapsp'; pk.closest('.g').after(sp);
+            const sp = document.createElement('span'); sp.className = 'gapsp'; (pk.closest('.nb') || pk.closest('.g')).after(sp);
             sp.style.height = (pk.offsetHeight + row.offsetHeight + 22) + 'px';
             const sr = stage.getBoundingClientRect(), pr = pk.getBoundingClientRect(), zz = stage.offsetWidth ? sr.width / stage.offsetWidth : 1;
             row.style.top = ((pr.bottom - sr.top) / zz + 8) + 'px';
@@ -2182,7 +2227,7 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
     if (!tPop || tPop.id !== st.id || pointOn) { tPop = null; return; }
     const pk = $('.pick[data-show="' + tPop.n + '"]', stage), row = $('.opts .optrow[data-row="' + tPop.n + '"]', stage); if (!pk || !row) return;
     const c = row.cloneNode(true); c.classList.add('tpop'); stage.appendChild(c);
-    const sp = document.createElement('span'); sp.className = 'gapsp'; pk.closest('.g').after(sp); sp.style.height = (pk.offsetHeight + c.offsetHeight + 22) + 'px';
+    const sp = document.createElement('span'); sp.className = 'gapsp'; (pk.closest('.nb') || pk.closest('.g')).after(sp); sp.style.height = (pk.offsetHeight + c.offsetHeight + 22) + 'px';
     const sr = stage.getBoundingClientRect(), pr = pk.getBoundingClientRect(), zz = stage.offsetWidth ? sr.width / stage.offsetWidth : 1;
     c.style.top = ((pr.bottom - sr.top) / zz - stage.clientTop + 8) + 'px';
   }
@@ -2408,7 +2453,7 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
   function newDay() {
     const day = localDay(), was = T.day || (T.started ? dayOf(T.started) : T.savedAt && T.stage ? dayOf(T.savedAt) : ''); if (was === day || (was && T.started && Date.now() - T.started < 216e5)) return false;      // a lesson that runs past midnight is still one lesson
     if (was) { T.base = { t: {}, s: {}, used: { ...T.used } }; for (const st of UNIT.stages) T.base.t[st.id] = sigT(st); for (const k of roster()) T.base.s[k] = as(k, () => Object.fromEntries(UNIT.stages.map(st => [st.id, sigS(st)]))); T.play = {}; T.pic = null; for (const c of Object.values(T.cd || {})) c.sent = c.reveal = false; T.stage = null; T.started = T.stopped = T.finStop = T.closed = 0; T.recName = T.recAt = ''; T.rec = (T.rec || {}).course === undefined ? {} : { course: T.rec.course }; }
-    T.day = day; save('T', T); return true;
+    T.day = day; save('T', T); return !!was;      // a class opened for the very first time is no new day: the view stays where the teacher has just clicked
   }
   function stopText() {
     const L = lessonStages(), open1 = L.find(s => ['started', 'not reached'].includes(statusOf(s))), last = L.filter(s => ['done', 'started'].includes(recStatus(s))).pop();
@@ -2519,7 +2564,13 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
   const idb = (mode, fn) => new Promise((ok, no) => { const q = indexedDB.open('gcu-folder', 1); q.onupgradeneeded = () => q.result.createObjectStore('h'); q.onerror = () => no(q.error); q.onsuccess = () => { const x = q.result.transaction('h', mode), r = fn(x.objectStore('h')); x.oncomplete = () => { q.result.close(); ok(r.result); }; x.onerror = x.onabort = () => { q.result.close(); no(x.error); }; }; });
   // every class of every course uses the same choice, so it must be the real "Course Admin": a course's folder alone, or a folder of old copies with the same names in it, is not accepted
   const dirOk = h => !UNIT.folder || /^Course Admin( \(\d+\))?$/.test(h.name);
-  if (dirAuto) idb('readonly', o => o.get(dirKey)).then(h => { dirH = h && dirOk(h) ? h : null; auto.known = true; dirSay(); autoTick(true); }).catch(() => { auto.known = true; });
+  /* A class that had no `folder` yet kept the choice under its own room. When it is the real "Course Admin", it is taken over for every class, so that a new version never asks again */
+  async function dirKept() {
+    const h = await idb('readonly', o => o.get(dirKey)); if (h && dirOk(h)) return h;
+    const o = dirKey === room ? null : await idb('readonly', x => x.get(room)); if (!o || !dirOk(o)) return null;
+    idb('readwrite', x => x.put(o, dirKey)).catch(() => { }); return o;
+  }
+  if (dirAuto) dirKept().then(h => { dirH = h; auto.known = true; dirSay(); autoTick(true); }).catch(() => { auto.known = true; });
   const dirIn = h => UNIT.folder && h.name !== UNIT.folder ? h.getDirectoryHandle(UNIT.folder) : h;
   const dirName = () => UNIT.folder && dirH.name !== UNIT.folder ? dirH.name + ' \u203a ' + UNIT.folder : dirH.name;
   async function dirPick() {      // true: a folder was chosen, and it is the right one
