@@ -913,3 +913,56 @@ body.teacher .top.fit3 .toptools{display:flex;grid-column:1/-1;order:9;flex-wrap
 /* with the name and the Join button on the cover there is less room, so the letters grow less */
 .cvr:has(.cvgo) .cvtxt h1{font-size:clamp(28px,calc(7.4cqw*min(var(--g),1.02)),96px)}.cvr:has(.cvgo) .cvs{font-size:clamp(14px,calc(2.1cqw*min(var(--g),1.2)),30px)}.cvr:has(.cvgo) .cvk{font-size:clamp(10px,calc(1.4cqw*min(var(--g),1.2)),20px)}
 .cover .jn{flex-wrap:wrap;gap:4px 10px}.cover .jn input{max-width:100%;min-width:0}
+/* the neutral look: a dark blue band at the top, like the Textbook Projector's (Sándor's yes, 30 Dec 2026) */
+body.brand-neutral .top{background:#1D3354;border-bottom-color:#2B5C9E}
+body.brand-neutral .top>.unit,body.brand-neutral .top>.clock,body.brand-neutral .top .cnt,body.brand-neutral .top .zp,body.brand-neutral .top>.who{color:#fff}
+body.brand-neutral .top>.menu{border-color:#fff}
+body.brand-neutral .top :focus-visible{outline:3px solid #FFC58F;outline-offset:2px}
+/* a gap and the punctuation that touches it stay on one line (see glue() in app.js) */
+.nb{white-space:nowrap}.nb>.g{margin-right:0}.nb>.ggap{margin-right:.04em}.gcue{min-width:0;max-width:100%}
+/* the picture of a game keeps its size at every text size: on the teacher page up to a quarter taller than the window (the question and the answers stay in the part you see
+   first, the rest of the picture is below them), on the student's page as tall as the window, and never taller than suits its width. Only the letters grow, the paper round them
+   doesn't, so smaller text shows more of the picture. "Win or lose" (look-cards) has its own sizes, and so has the phone */
+@media(min-width:761px){
+.gm:not(.look-cards){--av:calc(var(--uvh,1vh)*100 - var(--topH,64px) - 40px);--ah:max(400px,min(calc(var(--av)*1.25),54vw));min-height:calc(var(--ah)/var(--z,1));padding:calc(clamp(14px,2vw,30px)/var(--z,1)) calc(clamp(14px,4vw,64px)/var(--z,1)) calc((clamp(16px,2vw,32px) + max(0px,var(--ah) - var(--av)))/var(--z,1))}
+body.play .gm:not(.look-cards){padding-bottom:calc(clamp(16px,2vw,32px)/var(--z,1))}
+body.play:not(.small) .gm:not(.look-cards){--ah:max(400px,min(calc(var(--usvh,1svh)*100 - var(--topH,64px) - 30px),54vw));min-height:calc(var(--ah)/var(--z,1)/var(--gz,1))}
+.gm:not(.look-cards) .gq .gdef{padding:calc(clamp(14px,1.8vw,28px)/var(--z,1)) calc(clamp(16px,3vw,36px)/var(--z,1));min-height:calc(104px/var(--z,1))}
+}
+/* the painted looks show as much of the picture as possible while a question is on (Sándor, 30 Dec 2026): the dots say which question it is, so "Question 3 of 12" is only
+   for screen readers; the instruction is a small line on the panel; the panel stands in the middle and leaves both sides of the picture free. Never lay a backing over the window */
+.gin{display:none}
+@media(min-width:761px){
+.gm:not(.look-cards) .gq .gdef{margin-bottom:calc(14px/var(--z,1))}.gm:not(.look-cards) .gfb{min-height:calc(56px/var(--z,1));margin-top:calc(12px/var(--z,1))}.gm:not(.look-cards) .gopts{gap:calc(12px/var(--z,1)) calc(14px/var(--z,1))}.gm:not(.look-cards) .gopt{padding-top:calc(11px/var(--z,1));padding-bottom:calc(11px/var(--z,1));min-height:calc(58px/var(--z,1))}
+.gm:is(.look-library,.look-night,.look-daylight,.look-studio,.look-comic):is([data-fmt=quiz],[data-fmt=show]):has(.gq){--gw:calc(560px + 340px/var(--z,1))}
+.gm:is(.look-library,.look-night,.look-daylight,.look-studio,.look-comic):is([data-fmt=quiz],[data-fmt=show]):has(.gq)>:is(.gmh,.gq){width:100%;max-width:var(--gw);margin-left:auto;margin-right:auto;box-sizing:border-box}
+.gm:is(.look-library,.look-night,.look-daylight,.look-studio,.look-comic):is([data-fmt=quiz],[data-fmt=show]):has(.gq)>.gq{margin-top:auto;margin-bottom:auto}
+.gm:is(.look-library,.look-night,.look-daylight,.look-studio,.look-comic):is([data-fmt=quiz],[data-fmt=show]):has(.gq)>.gmi{display:none}
+.gm:is(.look-library,.look-night,.look-daylight,.look-studio,.look-comic):is([data-fmt=quiz],[data-fmt=show]):has(.gq) .gmp{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);padding:0;margin:0}
+.gm:is(.look-library,.look-night,.look-daylight,.look-studio,.look-comic)[data-fmt=quiz] .gin{display:block;font:600 14px/1.3 Montserrat,system-ui,sans-serif;opacity:.8;margin-bottom:.5em}
+}
+/* on a phone the photo credit keeps its size, so that bigger text never runs into it */
+@media(max-width:760px){.cvcr{font-size:calc(10.5px/var(--z,1));right:calc(14px/var(--z,1));left:calc(14px/var(--z,1));bottom:calc(10px/var(--z,1));text-align:right}.cvphoto .cvtxt{bottom:max(9%,calc(50px/var(--z,1)))}}
+/* the games stand on panels of clear glass, so the picture shows through, in every look with a picture (Sándor's choice for every game with a picture, 30 Dec 2026; "plain" stays plain, "Win or lose" keeps its table).
+   The chosen, right and wrong options keep their solid colours. --gt the tint, --gs the shine, --gr the rim, --gk the letters, --gh the shadow or light round the letters */
+.gm.look-library{--gt:rgba(12,26,20,.46);--gs:255,244,214;--gr:rgba(255,238,196,.5);--gk:#FFF6DF;--gh:0 1px 3px rgba(0,0,0,.85),0 0 12px rgba(0,0,0,.5)}
+.gm.look-night{--gt:rgba(12,17,58,.44);--gs:190,200,255;--gr:rgba(176,190,255,.6);--gk:#F6F8FF;--gh:0 1px 3px rgba(0,4,30,.9),0 0 12px rgba(0,4,30,.55)}
+.gm.look-studio{--gt:rgba(34,10,72,.52);--gs:255,214,250;--gr:rgba(255,201,74,.85);--gk:#FFF4DC;--gh:0 1px 3px rgba(10,0,30,.9),0 0 12px rgba(10,0,30,.55)}
+.gm.look-daylight{--gt:rgba(255,255,255,.52);--gs:255,255,255;--gr:rgba(255,255,255,.95);--gk:#16224A;--gh:0 0 8px rgba(255,255,255,.9),0 0 2px rgba(255,255,255,.9)}
+.gm.look-comic{--gt:rgba(255,255,255,.72);--gs:255,255,255;--gr:transparent;--gk:#141414;--gh:0 0 6px rgba(255,255,255,.95),0 0 2px #fff}
+.gm:is(.look-library,.look-night,.look-studio,.look-daylight,.look-comic) :is(.gq .gdef,.gband,.gdefs li,.gtile:not(.gone,.bad,.sel),.gopt:not(.ok,.no,.right,.sel)){background:linear-gradient(135deg,rgba(var(--gs),.20),rgba(var(--gs),.07) 45%,rgba(var(--gs),.14)),var(--gt);backdrop-filter:none;color:var(--gk);border-radius:18px;box-shadow:0 10px 28px rgba(0,0,0,.3),inset 0 0 0 1.5px var(--gr),inset 0 1px 0 rgba(255,255,255,.45);text-shadow:var(--gh)}
+.gm:is(.look-library,.look-night,.look-studio,.look-daylight,.look-comic) .gband .gdef{color:var(--gk)}.gm:is(.look-library,.look-night,.look-studio,.look-daylight,.look-comic) .gdefs li{box-shadow:inset 0 0 0 1.5px var(--gr);border-radius:14px}
+.gm:is(.look-library,.look-night,.look-studio,.look-daylight,.look-comic) :is(.gopt,.gtile:not(.gone,.bad,.sel)):not(:disabled,.ok,.no,.right,.sel):hover{background:linear-gradient(135deg,rgba(var(--gs),.34),rgba(var(--gs),.18)),var(--gt)}
+.gm.look-studio :is(.gq .gdef,.gband){border:0}.gm.look-studio :is(.gopt,.gtile):is(button,span){border-radius:99px}
+.gm.look-comic :is(.gq .gdef,.gband,.gtile:not(.gone,.bad,.sel),.gopt:not(.ok,.no,.right,.sel)){box-shadow:none!important;border-radius:14px}.gm.look-comic .gq .gdef::after{display:none}.gm.look-comic .gopts{margin-top:0}
+.gm .gopt i{text-shadow:none}
+/* right is green and wrong is red in every look, also the right answer that wasn't chosen */
+.gm:is(.look-library,.look-night,.look-studio,.look-daylight,.look-comic) :is(.gopt.ok,.gopt.right,.gtile.gone,.gbox.ok){background:#DDF5E6;color:#0F5A2E;box-shadow:0 5px 0 #2FB56A,0 0 0 3px #2FB56A!important;text-shadow:none}
+.gm:is(.look-library,.look-night,.look-studio,.look-daylight,.look-comic) :is(.gopt.no,.gtile.bad,.gbox.no){background:#FCE3DF;color:#7A1810;box-shadow:0 5px 0 #E5523F,0 0 0 3px #E5523F!important;text-shadow:none}
+.gm.look-studio .gfb .gok{color:#7BE3A6}.gm.look-studio .gfb .gno{color:#FFB0A6}
+/* a free strip above the question, where the lamps of the library hang */
+.gm.look-library .gq{padding-top:calc(clamp(34px,5vw,64px)/var(--z,1))}.gm.look-library :is(.gband,.gmatch){margin-top:calc(clamp(34px,5vw,64px)/var(--z,1))}
+.gm.look-library:not(.ph):not(.pre):not(:has(.gdone))>canvas.gfx{opacity:.92}
+.gm:is(.look-library,.look-night,.look-studio,.look-daylight,.look-comic) .glives small{color:var(--gk);text-shadow:var(--gh)}.gm:is(.look-library,.look-night,.look-studio,.look-daylight,.look-comic) .gtiles .gtile.gone{opacity:.85}
+.gm.look-library .gbox.filled:not(.ok,.no){color:#3A220E;text-shadow:none}.gm.look-comic .gbar{margin:4px 0 16px}
+.gm.look-library .glives small{color:var(--gk)!important}
