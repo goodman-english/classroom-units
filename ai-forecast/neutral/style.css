@@ -1065,3 +1065,6 @@ body.play.small .gm[data-fmt=maze]:has(.dmhost){height:calc(var(--usvh,1svh)*100
 @container (max-height:560px) and (max-aspect-ratio:1/1){.dmbar{padding-bottom:2px}.dmsay{padding:8px 12px}.dmsay b{font-size:17px}.dmsay span,.dmsay em{font-size:13px}}
 @container (max-height:330px) and (min-aspect-ratio:1/1){.dm3{position:relative}.dmbar{position:absolute;right:0;top:0;z-index:1;padding:0}.dmbar span{display:none}.dm3 .dmq{text-align:left;margin:0;max-width:none;padding-right:240px;min-height:36px;align-content:center}}
 .hwatch{margin:.6em 0 1em}.hwatch a{color:inherit;font-weight:600;display:inline-block;padding:4px 0}
+@media (max-width:640px){#share.hwbox .shin{padding-top:44px} #share.hwbox h1{font-size:1.3rem}}      /* room for the Close button above the longer heading */
+.hspk{margin:0 0 14px;padding:10px 14px;border-left:4px solid var(--teal);background:var(--tealL);border-radius:0 10px 10px 0}
+.hown{opacity:.8}
