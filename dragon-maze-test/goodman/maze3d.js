@@ -8,10 +8,19 @@ const flat = window.DragonMaze, FLAT = ['planet', 'station'], VER = ((document.c
 const R = Math.random, pickOne = a => a[Math.floor(R() * a.length)], esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const mix = a => { a = [...a]; for (let i = a.length; i--;) { const j = Math.floor(R() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 const calm = () => document.documentElement.classList.contains('calm'), over = x => (x + W) % W;      // over: out through one side door, in through the other
-const LOOKS = { deck: 'Engine deck', round: 'Round station', liner: 'White liner', alien: 'Alien ship', core: 'Dragon core' }, TRIP = Object.keys(LOOKS);
-const W = 15, H = 11, MID = 5, DX = [0, 1, 0, -1], DY = [-1, 0, 1, 0], START = [7, 5], GATE = [[1, 1], [13, 1], [1, 9], [13, 9]], NEST = [[7, 1], [7, 9], [11, 3], [3, 7], [3, 3], [11, 7]];
+const LOOKS = { deck: 'Engine deck', round: 'Round station', liner: 'White liner', alien: 'Alien ship', core: 'Dragon core' }, GARDENS = { spring: 'Spring garden', rose: 'Rose garden', autumn: 'Autumn garden', snow: 'Winter garden', night: 'Garden by night' }, JOURNEY = { trip: Object.keys(LOOKS), gardens: Object.keys(GARDENS) }, NAMES = { ...LOOKS, ...GARDENS }, green = look => look === 'gardens' || !!GARDENS[look];
+/* the two worlds: the same game, other words. In the garden the first guard, the captain, does what the red dragon does: with a crossbow (adult) or a net (child-safe) */
+const SHIP = { who: 'the spaceman', foes: 'dragons', wait: 'The dragons are waiting for you.', gem: 'A crystal! The dragons are asleep for a moment.', hot: 'The red dragon can breathe fire now!', how: 'When it stops and glows, get out of its way.', burnt: 'Too hot!', more: n => 'One more dragon has got in: ' + n + ' now!' };
+const COURT = { who: 'the outlaw', foes: 'guards', wait: 'The guards are waiting for you.', gem: 'A harp! Its music has put the guards to sleep for a moment.', more: n => 'One more guard has come into the garden: ' + n + ' now!' };
+const NET = { ...COURT, hot: 'The captain in red can throw his net now!', how: 'When he stops and swings it, get out of his way.', burnt: 'Caught in the net!' }, BOLT = { ...COURT, hot: 'The captain in red can shoot his crossbow now!', how: 'When he stops and takes aim, get out of his way.', burnt: 'That was close!' };
+const DX = [0, 1, 0, -1], DY = [-1, 0, 1, 0];
+let W, H, MID, START, GATE, NEST;
+/* 7 by 5 squares; from the third level on 9 by 7 (Sándor, 31 Dec 2026) */
+function dims(big) { W = big ? 19 : 15; H = big ? 15 : 11; MID = (H - 1) / 2; const c = (W - 1) / 2; START = [c, MID]; GATE = [[1, 1], [W - 2, 1], [1, H - 2], [W - 2, H - 2]]; NEST = big ? [[9, 1], [9, 13], [15, 5], [3, 9], [3, 5], [15, 9]] : [[7, 1], [7, 9], [11, 3], [3, 7], [3, 3], [11, 7]]; }
+dims(false);
 const isGate = (x, y) => GATE.findIndex(g => g[0] === x && g[1] === y);
-function makeMaze(open7) {      // open7: with an opening flight there is a straight corridor from the spaceman to the red dragon
+function makeMaze(open7, big) {      // open7: with an opening flight there is a straight corridor from the spaceman to the red dragon
+  dims(big);
   const m = Array.from({ length: H }, () => Array(W).fill(1)), inside = (x, y) => x > 0 && y > 0 && x < W - 1 && y < H - 1;
   const seen = new Set([START + '']), st = [START]; m[START[1]][START[0]] = 0;
   while (st.length) {
@@ -22,7 +31,7 @@ function makeMaze(open7) {      // open7: with an opening flight there is a stra
   const open = (x, y) => [0, 1, 2, 3].filter(d => !m[y + DY[d]][x + DX[d]]), shut = (x, y) => mix([0, 1, 2, 3]).filter(d => m[y + DY[d]][x + DX[d]] && inside(x + 2 * DX[d], y + 2 * DY[d]) && isGate(x + 2 * DX[d], y + 2 * DY[d]) < 0);
   for (let y = 1; y < H; y += 2) for (let x = 1; x < W; x += 2) if (isGate(x, y) < 0) { let need = open(x, y).length < 2 ? 1 : R() < .22 ? 1 : 0; for (const d of shut(x, y)) if (need-- > 0) m[y + DY[d]][x + DX[d]] = 0; }
   for (const [x, y] of GATE) { m[y][x] = 0; const d = pickOne([0, 1, 2, 3].filter(d => inside(x + 2 * DX[d], y + 2 * DY[d]))); m[y + DY[d]][x + DX[d]] = 0; }
-  if (open7) m[2][7] = m[4][7] = 0; m[MID][0] = m[MID][W - 1] = 0; return m;
+  if (open7) for (let y = 2; y < MID; y++) m[y][START[0]] = 0; m[MID][0] = m[MID][W - 1] = 0; return m;
 }
 const pos = o => { let x = o.x + (o.nx - o.x) * o.t; if (Math.abs(o.nx - o.x) > 1) { const g = o.nx > o.x ? -1 : 1; x = o.t < .5 ? o.x + g * o.t : o.nx - g * (1 - o.t); } return [x, o.y + (o.ny - o.y) * o.t]; };      // through a side door: out on one side, in on the other, never across the maze
 const inside = b => b[0] > .6 && b[0] < W - 1.6, idle = o => o.x === o.nx && o.y === o.ny;
@@ -52,19 +61,20 @@ function create3d(on, frozen) {
   const el = document.createElement('div'); el.className = 'dm dm3';
   el.innerHTML = '<div class="dmbar"><span>Points <b class="dmpts">0</b></span><button type="button" class="gsnd dmview" title="Key: V">View: above</button><button type="button" class="gsnd dmmus">Music: on</button></div><div class="dmq" aria-live="polite"></div><div class="dmb"><button type="button" class="dma" data-i="0"></button><button type="button" class="dma" data-i="1"></button><div class="dmbox"><canvas class="dmmini" width="300" height="220" hidden aria-hidden="true"></canvas><div class="dmsay" role="status" hidden></div></div><button type="button" class="dma" data-i="2"></button><button type="button" class="dma" data-i="3"></button></div><p class="dmh" aria-live="polite"></p><div class="dmp">' + [3, 0, 2, 1].map(d => '<button type="button" data-k="' + d + '" aria-label="' + NAME[d] + '"><svg viewBox="0 0 24 24"><path d="' + ARROW[d] + '"/></svg></button>').join('') + '</div>';
   const $ = s => el.querySelector(s), box = $('.dmbox'), cards = [...el.querySelectorAll('.dma')];
-  const set = { way: 'steer', look: 'trip', speed: 0, foes: 0, fire: 'late', music: 'ask', at: 0, of: 1, snd: true }; let G = null, ship = null, qid = null, alt = null, running = false, last = 0, seen = '', wants = null, close = false, intro = 0, introLen = 1, steps = 0, roared = false;
+  const set = { way: 'steer', look: 'trip', speed: 0, foes: 0, fire: 'late', music: 'ask', cast: 'kid', at: 0, of: 1, snd: true }; let G = null, ship = null, qid = null, alt = null, running = false, last = 0, seen = '', wants = null, close = false, intro = 0, introLen = 1, steps = 0, roared = false;
   const fx = (k, v, pan) => { if (snd && !frozen) try { snd.fx(k, v, pan); } catch (e) { console.warn(e); } };      // a sound must never stop the game
   const mus = () => set.music === 'on' || (set.music === 'ask' && localStorage.getItem('gcu:mus') !== '0'), level = () => Math.min(4, Math.floor(set.at * 5 / set.of)), crowd = () => set.foes || Math.min(6, 2 + Math.floor(set.at * 5 / set.of));      // 'more and more': two at the start, up to six
+  const kid = () => set.cast !== 'adult', say_ = () => !G || !green(G.look) ? SHIP : kid() ? NET : BOLT;      // child-safe unless the lesson says adult
   function noise() { $('.dmmus').hidden = set.music !== 'ask' || frozen; $('.dmmus').textContent = 'Music: ' + (mus() ? 'on' : 'off'); if (!snd || frozen) return; snd.effects(set.snd); snd.music(set.snd && mus()); }
 const free = (x, y, foe) => !(foe && (x === 0 || x === W - 1)) && G.m[y] && G.m[y][x] === 0 && (isGate(x, y) < 0 || (!foe && !G.locked[isGate(x, y)]));
 function dist(tx, ty, block) {      // steps from every cell to the target
-  const D = Array.from({ length: H }, () => Array(W).fill(99)), q = [[tx, ty]]; D[ty][tx] = 0;
-  for (const [x, y] of q) for (let d = 0; d < 4; d++) { const a = over(x + DX[d]), b = y + DY[d]; if (free(a, b) && D[b][a] === 99 && !(block && block(a, b))) { D[b][a] = D[y][x] + 1; q.push([a, b]); } }
+  const D = Array.from({ length: H }, () => Array(W).fill(999)), q = [[tx, ty]]; D[ty][tx] = 0;
+  for (const [x, y] of q) for (let d = 0; d < 4; d++) { const a = over(x + DX[d]), b = y + DY[d]; if (free(a, b) && D[b][a] === 999 && !(block && block(a, b))) { D[b][a] = D[y][x] + 1; q.push([a, b]); } }
   return D;
 }
 function score(n) { G.pts = Math.max(0, G.pts + n); const e = $('.dmpts'); e.textContent = G.pts; e.classList.remove('up', 'down'); void e.offsetWidth; e.classList.add(n > 0 ? 'up' : 'down'); }
 function home() { G.p = mover(...START); G.path = []; G.want = null; G.run = false; G.started = false; G.stop = 0; G.sleep = 0; G.foes = NEST.slice(0, Math.max(0, crowd() - (G.m === G.hitMaze ? Math.floor(G.hits / 2) : 0))).map(([x, y], i) => Object.assign(mover(x, y), { i, cool: 1.5 })); }
-function hint(t) { $('.dmh').textContent = t || (frozen ? 'Here you see the gates the student chooses, not the way through the maze.' : { steer: 'Choose a gate, then steer the spaceman there. The dragons wake up when you move.', step: 'Left, right, up or down: one press takes the spaceman to the next crossing.', letter: 'Choose the right answer and watch the spaceman run.' }[set.way]); }
+function hint(t) { $('.dmh').textContent = t || (frozen ? 'Here you see the gates the student chooses, not the way through the maze.' : { steer: `Choose a gate, then steer ${say_().who} there. The ${say_().foes} wake up when you move.`, step: `Left, right, up or down: one press takes ${say_().who} to the next crossing.`, letter: `Choose the right answer and watch ${say_().who} run.` }[set.way]); }
 function paintCards() {
   cards.forEach((e, i) => { const no = G.locked[i], ok = G.won === i; e.className = 'dma g' + i + (no ? ' no' : ok ? ' ok' : ''); e.innerHTML = '<i>' + 'ABCD'[i] + '</i><span><b>' + esc(G.words[i]) + '</b>' + (no && G.means[i] ? '<small>' + esc(G.means[i]) + '</small>' : '') + '</span>'; e.tabIndex = set.way === 'letter' && !no && !frozen ? 0 : -1; });
 }
@@ -83,23 +93,23 @@ function shutGate(g) {      // a wrong gate shuts, and the spaceman steps back o
 function state(o) {
   if (alt) return alt.state(plain(o));
   if (!board) { wants = o; if (!G) hint('Loading the maze \u2026'); load().then(() => { if (wants) { const w = wants; wants = null; state(w); } }).catch(() => { if (alt || !wants) return; alt = flat.create(on, frozen); el.className = 'dmalt'; el.replaceChildren(alt.el); state(wants); }); return; }
-  if (!ship) ship = board.ship; if (board.cv.parentNode !== box) { board.cv.className = ''; box.prepend(board.cv); heroRun++; if (G) { ship.build(G.m, G.look); seen = ''; } } if (ship.still) ship.still(calm());
-  const now = o.look === 'trip' || !LOOKS[o.look] ? TRIP[Math.min(4, Math.floor((o.at || 0) * 5 / (o.of || 1)))] : o.look, gm = el.closest('.gm'); if (gm) gm.dataset.ml = now;
+  if (G) dims(G.big); if (!ship) ship = board.ship; if (board.cv.parentNode !== box) { board.cv.className = ''; box.prepend(board.cv); heroRun++; if (G) { ship.build(G.m, G.look, kid()); seen = ''; } } if (ship.still) ship.still(calm());
+  const now = NAMES[o.look] ? o.look : (JOURNEY[o.look] || JOURNEY.trip)[Math.min(4, Math.floor((o.at || 0) * 5 / (o.of || 1)))], gm = el.closest('.gm'); if (gm) gm.dataset.ml = now;
   const key = JSON.stringify(o); if (key === seen && el.isConnected && running) return; const first = !seen; seen = key;
-  const other = qid !== o.id, foes = set.foes; Object.assign(set, { way: o.way, look: o.look, speed: o.speed, foes: o.foes || 0, fire: o.fire || 'late', music: o.music || 'ask', at: o.at || 0, of: o.of || 1, snd: o.snd !== false }); el.dataset.way = set.way;
-  if (!frozen) { playing = el; wake(); } noise();
+  const other = qid !== o.id, foes = set.foes, wasKid = kid(); Object.assign(set, { way: o.way, look: o.look, speed: o.speed, foes: o.foes || 0, fire: o.fire || 'late', music: o.music || 'ask', cast: o.cast || 'kid', at: o.at || 0, of: o.of || 1, snd: o.snd !== false }); el.dataset.way = set.way;
+  if (!frozen) { playing = el; wake(); } noise(); if (snd && !frozen && snd.cast) snd.cast(kid());
   if (other) {
-    const was = G; qid = o.id; G = { m: makeMaze(!was || was.look !== now), look: now, words: o.words, locked: [0, 0, 0, 0], means: {}, won: -1, asked: -1, gem: null, pts: was ? was.pts : 0, caught: was ? was.caught : 0, told: was && was.told, ...helpers }; G.crowd = crowd(); home(); say();
-    ship.build(G.m, now); const fresh = was && was.look !== now, more = was && G.crowd > was.crowd; if (snd && !frozen && (!was || fresh || !snd.playing)) { snd.set({ mode: 'play', run: 0, danger: 0, sleep: false }); snd.start(now); }
-    roared = !!was; if (!was) { if (!Object.keys(o.wrong).length && !set.at) { fly(4.4); fx('go'); } } else if (more || fresh) { fly(3); fx(more ? 'alarm' : 'go'); }
+    const was = G, big = level() > 1, grown = !!was && big && !was.big; qid = o.id; G = { m: makeMaze(!was || was.look !== now || grown, big), big, look: now, words: o.words, locked: [0, 0, 0, 0], means: {}, won: -1, asked: -1, gem: null, pts: was ? was.pts : 0, caught: was ? was.caught : 0, told: was && was.told, ...helpers }; G.crowd = crowd(); home(); say();
+    ship.build(G.m, now, kid()); const fresh = was && was.look !== now, more = was && G.crowd > was.crowd; if (snd && !frozen && (!was || fresh || !snd.playing)) { snd.set({ mode: 'play', run: 0, danger: 0, sleep: false }); snd.start(now); }
+    roared = !!was; if (!was) { if (!Object.keys(o.wrong).length && !set.at) { fly(4.4); fx('go'); } } else if (more || fresh || grown) { fly(3); fx(more ? 'alarm' : 'go'); }
     const D = dist(...START), spots = []; for (let y = 1; y < H; y += 2) for (let x = 1; x < W; x += 2) if (isGate(x, y) < 0 && D[y][x] > 4 && !NEST.some(n => n + '' === [x, y] + '')) spots.push([x, y]);
     if (set.way !== 'letter') G.gem = pickOne(spots); $('.dmq').innerHTML = o.clue; $('.dmq').classList.toggle('pic', /<img/.test(o.clue)); $('.dmq').querySelectorAll('img').forEach(i => { if (!i.complete) i.onload = fit; }); $('.dmpts').textContent = G.pts;
-    hint(); const hot = !G.told && mayBurn({ i: 0 }), title = fresh ? 'Level ' + (level() + 1) + ': ' + LOOKS[now] : ''; if (hot) G.told = true;
-    if ((fresh || hot) && !frozen) { G.wait = true; say(title || 'The red dragon can breathe fire now!', [hot ? (title ? 'The red dragon can breathe fire now! ' : '') + 'When it stops and glows, get out of its way.' : more ? 'One more dragon has got in: ' + G.crowd + ' now!' : '', how()]); }
-  } else { if (foes !== set.foes) { home(); hint(); } if (G.look !== now) { G.look = now; ship.build(G.m, now); if (snd && snd.playing) snd.start(now); } }
+    hint(); const hot = !G.told && mayBurn({ i: 0 }), title = fresh ? 'Level ' + (level() + 1) + ': ' + NAMES[now] : grown ? 'A bigger maze!' : ''; if (hot) G.told = true;
+    if ((fresh || hot || grown) && !frozen) { G.wait = true; const w = say_(); say(title || w.hot, [hot ? (title ? w.hot + ' ' : '') + w.how : more ? w.more(G.crowd) : grown && fresh ? 'The maze is bigger now.' : '', how()]); }
+  } else { if (foes !== set.foes) { home(); hint(); } if (G.look !== now || wasKid !== kid()) { G.look = now; ship.build(G.m, now, kid()); hint(); if (snd && snd.playing) snd.start(now); } }
   if (set.way === 'letter') G.gem = null; else if (G.path.length && set.way === 'steer') G.path = [];
   let shut = -1; o.words.forEach((w, i) => { if (w in o.wrong) { G.means[i] = o.wrong[w]; if (!G.locked[i]) { G.locked[i] = 1; shut = i; shutGate(i); } } });
-  if (shut >= 0) { const asked = G.asked >= 0; G.asked = -1; hint('Not ' + 'ABCD'[shut] + (G.means[shut] ? '. Its own meaning is on the card' : '') + '. Try another gate.'); if (!frozen) { if (asked) fx('no'); G.wait = true; say('Not ' + 'ABCD'[shut] + '. That gate is shut now.', [set.way === 'letter' ? '' : 'The dragons are waiting for you.', how()]); } }
+  if (shut >= 0) { const asked = G.asked >= 0; G.asked = -1; hint('Not ' + 'ABCD'[shut] + (G.means[shut] ? '. Its own meaning is on the card' : '') + '. Try another gate.'); if (!frozen) { if (asked) fx('no'); G.wait = true; say('Not ' + 'ABCD'[shut] + '. That gate is shut now.', [set.way === 'letter' ? '' : say_().wait, how()]); } }
   if (o.right !== null && G.won < 0) { const one = !Object.keys(o.wrong).length; G.won = o.words.indexOf(o.right); G.asked = -1; intro = 0; say(); if (!frozen) { score(one ? 100 : 40); fx('ok'); fx('gate'); G.stop = 2.5; G.then = on.next; } hint((one ? 'Right, first time!' : 'Right!') + ' The way out is open.'); }
   if (o.pending && G.asked < 0) G.asked = o.words.indexOf(o.pending); else if (!o.pending && G.asked >= 0) { G.asked = -1; home(); hint(); }
   paintCards(); if (other || shut >= 0 || first) fit(); start();
@@ -107,6 +117,7 @@ function state(o) {
 
 /* ---------- moving ---------- */
 function push(d) {
+  if (G) dims(G.big);
   if (frozen || !G || G.asked >= 0 || G.won >= 0 || G.stop || set.way === 'letter') return; if (intro) { intro = Math.min(intro, .3); if (set.way === 'step') return; } const p = G.p;
   if (set.way === 'steer') { if (!idle(p) && d === (p.d + 2) % 4) { [p.x, p.nx] = [p.nx, p.x]; [p.y, p.ny] = [p.ny, p.y]; p.t = 1 - p.t; p.d = d; G.want = null; } else if (!idle(p) || free(over(p.x + DX[d]), p.y + DY[d])) G.want = d; return; }
   if (!idle(p) || !free(over(p.x + DX[d]), p.y + DY[d])) return;      // step by step: along the corridor to the next crossing
@@ -115,9 +126,10 @@ function push(d) {
   G.path = path; fx('step');
 }
 function call(i) {
+  if (G) dims(G.big);
   if (G && intro) intro = Math.min(intro, .3); if (frozen || !G || G.stop || G.asked >= 0 || G.won >= 0 || set.way !== 'letter' || !idle(G.p) || G.path.length || G.locked[i]) return;
   const [gx, gy] = GATE[i], near = (x, y) => G.foes.some(f => (f.x === x && f.y === y) || (f.nx === x && f.ny === y)) || (isGate(x, y) >= 0 && isGate(x, y) !== i);
-  let D = dist(gx, gy, near), { x, y } = G.p; if (D[y][x] === 99) D = dist(gx, gy, (a, b) => isGate(a, b) >= 0 && isGate(a, b) !== i);
+  let D = dist(gx, gy, near), { x, y } = G.p; if (D[y][x] === 999) D = dist(gx, gy, (a, b) => isGate(a, b) >= 0 && isGate(a, b) !== i);
   const path = []; while (D[y][x]) { const d = [0, 1, 2, 3].find(d => D[y + DY[d]] && D[y + DY[d]][over(x + DX[d])] === D[y][x] - 1); x = over(x + DX[d]); y += DY[d]; path.push([x, y]); } G.path = path;
 }
 function advance(o, dist_, choose) {      // moves by dist_ cells; choose() gives the next direction or null
@@ -148,7 +160,7 @@ function foeDir(f) {
   if (R() > [[.6, .35, .25], [.72, .5, .4], [.85, .6, .45]][set.speed][Math.min(2, f.i)]) return pickOne(o);      // the first hunts, the others wander more
   const D = dist(p.nx, p.ny, (x, y) => x === 0 || x === W - 1); return o.reduce((a, b) => D[f.y + DY[b]][f.x + DX[b]] < D[f.y + DY[a]][f.x + DX[a]] ? b : a);
 }
-function caught(burnt) { G.caught++; score(-10); G.hits = G.m === G.hitMaze ? G.hits + 1 : 1; G.hitMaze = G.m; fx('caught'); G.stop = 1.2; G.hit = true; hint((burnt ? 'Too hot!' : 'Caught!') + ' Ten points lost, but your score is safe.'); G.then = () => { const n = G.foes.length; G.hit = false; home(); hint(G.foes.length < n ? (G.foes.length ? 'One of them has gone home. Try again!' : 'They have all gone home. The way is free!') : ''); G.wait = true; say(burnt ? 'Too hot! Back to the start!' : 'Back to the start!', ['', how()]); }; }
+function caught(burnt) { G.caught++; score(-10); G.hits = G.m === G.hitMaze ? G.hits + 1 : 1; G.hitMaze = G.m; fx('caught'); G.stop = 1.2; G.hit = burnt && green(G.look) && kid() ? 'net' : true; hint((burnt ? say_().burnt : 'Caught!') + ' Ten points lost, but your score is safe.'); G.then = () => { const n = G.foes.length; G.hit = false; home(); hint(G.foes.length < n ? (G.foes.length ? 'One of them has gone home. Try again!' : 'They have all gone home. The way is free!') : ''); G.wait = true; say(burnt ? say_().burnt + ' Back to the start!' : 'Back to the start!', ['', how()]); }; }
 /* the red dragon's fire: it stops, glows for a second (the floor shows where), then breathes along the corridor. Two squares are four steps of the grid */
 const HOT = [() => [1.5, 1.2, 1][set.speed], () => .8], mayBurn = f => f.i === 0 && set.way !== 'letter' && (set.fire === 'start' || (set.fire === 'late' && set.at >= Math.round(set.of * .6)));
 function aimFire(f) {
@@ -168,7 +180,7 @@ function tick(dt) {
   if (G.asked >= 0 || G.won >= 0) return;
   const p = G.p, v = [2.7, 3.8, 5][set.speed], was = idle(p) && !G.path.length && G.want == null;
   if (was && (set.way !== 'steer' || !G.awake())) return;
-  p.on = () => { const g = isGate(p.x, p.y); if (g >= 0) { arrive(g); return true; } if (G.gem && G.gem[0] === p.x && G.gem[1] === p.y) { G.gem = null; G.sleep = 6; for (const f of G.foes) f.fire = null; score(20); fx('gem'); hint(`A crystal! The dragons are asleep for a moment.`); } };
+  p.on = () => { const g = isGate(p.x, p.y); if (g >= 0) { arrive(g); return true; } if (G.gem && G.gem[0] === p.x && G.gem[1] === p.y) { G.gem = null; G.sleep = 6; for (const f of G.foes) f.fire = null; score(20); fx('gem'); hint(say_().gem); } };
   advance(p, v * dt, playerDir); if (G.stop || !G || G.asked >= 0) return;
   if (G.sleep > 0) { G.sleep -= dt; if (G.sleep <= 0) hint(); return; }
   for (const f of G.foes) {
@@ -198,13 +210,13 @@ function fit() {
 }
 function draw(k, dt) {
   const p = G.p, resting = idle(p) && !G.path.length; G.nap = G.sleep > 0 || (!G.moved() && !G.hit); if (G.wait && !resting) { G.wait = false; say(); } G.ways = (set.way === 'step' || (G.wait && set.way === 'steer')) && resting && !G.stop && !intro ? [0, 1, 2, 3].filter(d => free(over(p.x + DX[d]), p.y + DY[d])) : null;
-  if (intro > 0) { intro = Math.max(0, intro - dt / introLen); if (!intro) hint(); } ship.draw(G, k, dt, { close, intro, hit: !!G.hit }); $('.dmmini').hidden = !close; if (close) ship.mini($('.dmmini'), G);
+  if (intro > 0) { intro = Math.max(0, intro - dt / introLen); if (!intro) hint(); } ship.draw(G, k, dt, { close, intro, hit: G.hit || false }); $('.dmmini').hidden = !close; if (close) ship.mini($('.dmmini'), G);
 }
 function fly(sec) { if (calm() || frozen) return; intro = 1; introLen = sec; }
 const helpers = { awake() { return this.moved(); }, moved() { return set.way === 'steer' ? this.started : !idle(this.p) || this.path.length > 0; } };
 function frame(now) {
   if (!el.isConnected || board.cv.parentNode !== box) { running = false; if (playing === el) quiet(); return; }
-  const dt = Math.min(.05, (now - last) / 1000 || 0); last = now; if (frozen) { draw(0, .4); running = false; return; }
+  dims(G.big); const dt = Math.min(.05, (now - last) / 1000 || 0); last = now; if (frozen) { draw(0, .4); running = false; return; }
   if (!G.stop && (G.want != null || !idle(G.p))) G.started = true; if (G.stop || (idle(G.p) && !G.run && G.want == null && !G.path.length)) G.started = false;
   if (intro < .35) tick(dt); listen(dt); draw(now / 1000, dt); requestAnimationFrame(frame);
 }
@@ -216,7 +228,7 @@ let from = null;
 box.addEventListener('pointerdown', e => { from = [e.clientX, e.clientY, 0]; try { box.setPointerCapture(e.pointerId); } catch (x) { } });
 box.addEventListener('pointermove', e => { if (!from) return; const x = e.clientX - from[0], y = e.clientY - from[1]; if (Math.hypot(x, y) > 22) { push(way4(x, y)); from = [e.clientX, e.clientY, 1]; } });      // a swipe
 box.addEventListener('pointercancel', () => { from = null; });
-box.addEventListener('pointerup', e => { if (from && !from[2] && G && ship) { if (intro) { intro = Math.min(intro, .3); from = null; return; } const q = ship.pick(e.clientX, e.clientY); if (q) { const g = GATE.findIndex(t => Math.hypot(t[0] - q[0], t[1] - q[1]) < 1), p = pos(G.p); if (set.way === 'letter') { if (g >= 0) call(g); } else push(way4(q[0] - p[0], q[1] - p[1])); } } from = null; });
+box.addEventListener('pointerup', e => { if (from && !from[2] && G && ship) { if (intro) { intro = Math.min(intro, .3); from = null; return; } dims(G.big); const q = ship.pick(e.clientX, e.clientY); if (q) { const g = GATE.findIndex(t => Math.hypot(t[0] - q[0], t[1] - q[1]) < 1), p = pos(G.p); if (set.way === 'letter') { if (g >= 0) call(g); } else push(way4(q[0] - p[0], q[1] - p[1])); } } from = null; });
 if (!frozen) document.addEventListener('keydown', e => {
   if (alt || !el.isConnected || !G || e.ctrlKey || e.metaKey || e.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test((e.target || {}).tagName)) return;
   const d = { ArrowUp: 0, ArrowRight: 1, ArrowDown: 2, ArrowLeft: 3 }[e.key]; if (d != null && set.way !== 'letter') { e.preventDefault(); if (!e.repeat || set.way === 'steer') push(d); return; }
@@ -228,24 +240,24 @@ return { el, state, push, call, dist, tick, get G() { return G; }, get ship() { 
 
 /* the picture behind the opening: the first maze, slowly turning, with a few dragons */
 let heroRun = 0;
-function hero3d(cv, name) {
-  const me = ++heroRun, look = LOOKS[name] ? name : 'deck', gm = cv.closest('.gm'); if (gm) gm.dataset.ml = look;
+function hero3d(cv, name, child) {
+  const me = ++heroRun, look = NAMES[name] ? name : (JOURNEY[name] || JOURNEY.trip)[0], gm = cv.closest('.gm'); if (gm) gm.dataset.ml = look;
   load().then(() => {
     if (me !== heroRun || !cv.isConnected) return; const c = board.cv, ship = board.ship; c.className = 'dmhero'; c.style.width = c.style.height = ''; cv.replaceWith(c); if (ship.still) ship.still(calm());
-    const m = makeMaze(), demo = { m, p: mover(...START), foes: NEST.slice(0, 5).map(([x, y], i) => Object.assign(mover(x, y), { i })), locked: [0, 0, 0, 0], won: -1, nap: true }; ship.build(m, look); let key = '', last = 0;
-    const go = now => { if (me !== heroRun || !c.isConnected) return; const w = c.parentNode.clientWidth, h = c.parentNode.clientHeight, dt = Math.min(.05, (now - last) / 1000 || 0); last = now; if (w && h) { if (key !== w + 'x' + h) { key = w + 'x' + h; ship.fit(w, h); } ship.draw(demo, now / 1000, dt, { hero: w / h > 2 ? 34 : 50 }); } if (!calm() || !dt) requestAnimationFrame(go); };
+    const m = makeMaze(), demo = { m, p: mover(...START), foes: NEST.slice(0, 5).map(([x, y], i) => Object.assign(mover(x, y), { i })), locked: [0, 0, 0, 0], won: -1, nap: true }; ship.build(m, look, child); let key = '', last = 0;
+    const go = now => { if (me !== heroRun || !c.isConnected) return; const w = c.parentNode.clientWidth, h = c.parentNode.clientHeight, dt = Math.min(.05, (now - last) / 1000 || 0); last = now; if (w && h) { if (key !== w + 'x' + h) { key = w + 'x' + h; ship.fit(w, h); } ship.draw(demo, now / 1000, dt, { hero: w / h > 2 ? 34 : 50, low: true }); } if (!calm() || !dt) requestAnimationFrame(go); };
     requestAnimationFrame(go);
   }).catch(() => { if (cv.isConnected) flat.hero(cv, 'planet'); });
 }
 const plain = o => ({ ...o, look: FLAT.includes(o.look) ? o.look : 'planet', foes: o.foes ? Math.min(3, o.foes) : 2 });
 const is3d = look => !FLAT.includes(look) && can3d();
 window.DragonMaze = {
-  FLAT, LOOKS, flat, is3d, makeMaze,
+  FLAT, LOOKS, GARDENS, green, flat, is3d, makeMaze,
   create(on, frozen, look) {
     if (is3d(look)) return create3d(on, frozen); const g = flat.create(on, frozen); if (FLAT.includes(look)) return g;
     return Object.assign(Object.create(g), { el: g.el, state: o => g.state(plain(o)) });      // no 3D on this device
   },
-  hero: (cv, look) => is3d(look) ? hero3d(cv, look) : flat.hero(cv, FLAT.includes(look) ? look : 'planet'),
+  hero: (cv, look, cast) => is3d(look) ? hero3d(cv, look, cast !== 'adult') : flat.hero(cv, FLAT.includes(look) ? look : 'planet'),
   end: good => { if (snd) { snd.stop(.2); try { snd.fx(good ? 'win' : 'fine'); } catch (e) { } } }
 };
 })();
