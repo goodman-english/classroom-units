@@ -10,19 +10,32 @@
   // the version of these files (the ?v=N of this script). The teacher page tells it to the student page, and a student page
   // that runs older files loads the new ones by itself, once.
   const VER = (() => { try { return +new URL(document.currentScript.src).searchParams.get('v') || 0; } catch (e) { return 0; } })();
-  const H = new URLSearchParams(location.hash.slice(1));
+  // the page to share (share.html): what the students see, for a shared window or a projector. It never has the answers: it only shows what the
+  // teacher page sends it. PANEL: the teacher page in a small window of its own beside it
+  const BOARD = window.BOARD === true;
+  const H = new URLSearchParams((() => {
+    if (!BOARD) return location.hash.slice(1);
+    let h = location.hash.slice(1);      // the address bar is in the shared picture too: the teacher's key leaves it at once
+    try { if (h) { sessionStorage.setItem('gcu:board', h); history.replaceState(null, '', location.pathname); } else h = sessionStorage.getItem('gcu:board') || ''; } catch (e) { }
+    return h;
+  })());
+  const PANEL = ROLE === 'teacher' && H.get('panel') === '1';
+  // home.html: the student works alone, without the teacher. Every task is open, the page marks a task after Submit, and the result goes to the
+  // Practice log of the course, through the Course Tests app. It talks to no relay and keeps its answers apart from the lesson's
+  const HOME = ROLE === 'student' && window.HOMEWORK === true, kHome = H.get('h');
+  if (PANEL) document.body.classList.add('panel');
   const Q = new URLSearchParams(location.search);
   const room = H.get('r'), kRoom = H.get('k'), kTeach = H.get('t');
   // the teacher's "Student view" is this very page in a frame with the size of the student's screen. It gets everything from the teacher page,
   // sends nothing, saves nothing, makes no sound and can't be clicked. MV: what the student's own page says about itself
   const lowScreen = h => document.documentElement.classList.toggle('low', h <= 800);      // a low laptop screen gets smaller cards; Student view goes by the student's screen, not by its own frame
-  const MIRROR = ROLE === 'student' && H.get('mirror') === '1' && window.parent !== window, MV = { z: 1, snd: true, cal: false, mov: true, sy: 0 };
+  const MIRROR = ROLE === 'student' && H.get('mirror') === '1' && window.parent !== window && !BOARD, MV = { z: 1, snd: true, cal: false, mov: true, sy: 0 };
   if (!MIRROR) { lowScreen(innerHeight); window.addEventListener('resize', () => lowScreen(innerHeight)); }
   const $ = (s, r) => (r || document).querySelector(s);
   const $$ = (s, r) => [...(r || document).querySelectorAll(s)];
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const app = $('#app');
-  if (!room || !kRoom || (ROLE === 'teacher' && !kTeach)) {
+  if (!room || !kRoom || (ROLE === 'teacher' && !kTeach) || (HOME && !kHome)) {
     app.innerHTML = '<div class="gate"><h1>This link is not complete</h1><p>Please open the full link your teacher sent you.</p></div>'; return;
   }
 
@@ -31,9 +44,9 @@
   const bu = b => { let s = ''; for (const x of b) s += String.fromCharCode(x); return btoa(s); };
   const impKey = k => crypto.subtle.importKey('raw', ub(k), 'AES-GCM', false, ['encrypt', 'decrypt']);
   const roomKey = await impKey(kRoom);
-  async function seal(obj) {
+  async function seal(obj, key) {
     const iv = crypto.getRandomValues(new Uint8Array(12));
-    const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, roomKey, new TextEncoder().encode(JSON.stringify(obj))));
+    const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key || roomKey, new TextEncoder().encode(JSON.stringify(obj))));
     const out = new Uint8Array(12 + ct.length); out.set(iv); out.set(ct, 12); return bu(out);
   }
   async function open(b64, key) {
@@ -45,36 +58,80 @@
     try { window.UNIT = await open(window.UNIT_ENC, await impKey(kTeach)); }
     catch (e) { app.innerHTML = '<div class="gate"><h1>The teacher link is not valid</h1><p>Open the teacher link from the file “links (keep private)”.</p></div>'; return; }
   }
+  if (ROLE === 'student' && !window.UNIT && window.UNIT_ENC) {      // exam papers: the student's file is locked with the key in the student's link
+    try { window.UNIT = await open(window.UNIT_ENC, HOME ? await impKey(kHome) : roomKey); }
+    catch (e) { app.innerHTML = '<div class="gate"><h1>This link is not complete</h1><p>Please ask your teacher to send the link again.</p></div>'; return; }
+  }
   const UNIT = window.UNIT;
   const stageById = id => UNIT.stages.find(s => s.id === id);
+  const NUM = Object.fromEntries(UNIT.stages.filter(s => s.type !== 'cover').map((s, i) => [s.id, i + 1])), NUMS = Object.keys(NUM).length;      // the serial number of every exercise, the same on every page
+  const numB = st => NUM[st.id] ? '<b class="sn" aria-label="Exercise ' + NUM[st.id] + '">' + NUM[st.id] + '</b>' : '', cntOf = st => st && NUM[st.id] ? NUM[st.id] + ' / ' + NUMS : st ? 'Cover' : '\u2013 / ' + NUMS;
   document.title = UNIT.title;
   const BRAND = UNIT.look === 'goodman' ? 'goodman' : 'neutral', ICON = BRAND === 'goodman' ? 'goodman-icon-web.png' : '';
   document.body.classList.add('brand-' + BRAND);
   const LOCAL = /^(localhost|127\.0\.0\.1)$/.test(location.hostname);   // try-out on one computer: the two tabs talk directly, nothing goes online
 
   /* ---------- storage ---------- */
-  const LS = 'gcu:' + room + ':' + ROLE;
+  const LS = 'gcu:' + room + ':' + (BOARD ? 'board' : HOME ? 'home' + (H.get('try') ? 'try' : '') : ROLE);
   const load = (k, d) => { if (MIRROR) return d; try { return JSON.parse(localStorage.getItem(LS + ':' + k)) || d; } catch (e) { return d; } };
-  const save = (k, v) => { if (MIRROR) return; try { localStorage.setItem(LS + ':' + k, JSON.stringify(v)); } catch (e) { } };
+  const save = (k, v) => { if (MIRROR || (BOARD && k !== 'B')) return; if (k === 'T') v.savedAt = Date.now(); try { localStorage.setItem(LS + ':' + k, JSON.stringify(v)); } catch (e) { } };
 
   /* ---------- state ---------- */
   // teacher's own state (what the student is allowed to see)
   const T = load('T', { stage: null, ended: {}, reopen: {}, adj: {}, tr: {}, focus: 0, video: { part: null, playing: false, t: 0, full: false, free: false }, ww: 0, wwScore: '', started: 0 });
   // student's own state
-  const S = load('S', { ans: {}, sub: {}, seen: {}, joined: false });
-  T.gm = T.gm || {}; T.gmHist = T.gmHist || {}; S.gm = S.gm || {};
-  T.used = T.used || {}; T.stat = T.stat || {}; T.crit = T.crit || {}; T.rec = T.rec || {};
-  let R = load('R', { ans: {}, sub: {}, at: 0, view: null, vid: null, tr: [] });  // teacher: last snapshot from the student
+  const S = BOARD ? { ans: {}, sub: {}, seen: {}, joined: true } : load('S', { ans: {}, sub: {}, seen: {}, joined: false });
+  if (ROLE === 'student' && !BOARD && !MIRROR && !S.sid) { S.old = !!S.joined; S.sid = Math.random().toString(36).slice(2, 10); save('S', S); }      // which student this is: every device has its own number
+  const B = BOARD ? load('B', { ans: {}, wipe: 0 }) : null, BSH = { sid: false, key: false };      // the shared page: what the teacher fills in on it, and what it shows
+  // several students: what belongs to one student (corrected marks, what the teacher heard, finished games) is kept for each of them in T.P;
+  // T.adj, T.crit, T.gmHist and T.wwScore always mean the chosen student. '*' = everyone
+  const P0 = () => ({ adj: {}, crit: {}, gmHist: {}, wwScore: '' });
+  function tSetup() {
+    T.gm = T.gm || {}; T.used = T.used || {}; T.stat = T.stat || {}; T.rec = T.rec || {}; T.names = T.names || {}; T.order = T.order || []; T.gone = T.gone || {};
+    if (!T.P) { const o = P0(); for (const k of Object.keys(o)) if (Object.prototype.propertyIsEnumerable.call(T, k) && T[k]) o[k] = T[k]; T.P = { first: o }; }
+    for (const k of Object.keys(P0())) Object.defineProperty(T, k, { configurable: true, enumerable: false, get: () => pOf(cur)[k], set: v => { pOf(cur)[k] = v; } });
+  }
+  const pOf = sid => T.P[sid] = T.P[sid] || P0();
+  S.gm = S.gm || {};
+  const blank = () => ({ ans: {}, sub: {}, gm: {}, at: 0, view: null, vid: null, tr: [] });
+  let cur = T.cur || 'first'; tSetup();
+  let RS = ROLE === 'teacher' ? load('RS', null) : {}; if (!RS) { const r = load('R', null); RS = r ? { first: r } : {}; }      // teacher: the last snapshot from every student
+  const AT = {};                                                 // when each of them was heard last
+  let R = RS[cur] || blank();                                    // the chosen student
   let G = { stage: null, ended: {}, reopen: {}, marks: {}, keys: {}, tr: {}, video: {}, focus: 0, at: 0 }; // student: last snapshot from the teacher
-  let gAt = 0, rAt = R.at ? 0 : 0;       // local arrival times
-  let viewId = T.stage || UNIT.stages[0].id;   // teacher: stage on the teacher's screen
+  let gAt = 0, rAt = 0;       // local arrival times
+  // the lesson plan (teacher only): the steps of today's lesson with their planned minutes. Stages before the first of them are finished work
+  const PLAN = ROLE === 'teacher' && UNIT.plan || null, DONE = new Set();
+  if (PLAN) { let at = 0; for (const p of PLAN.steps) { p.a = at; at += p.min; p.b = at; if (p.id) p.nav = stageById(p.id).nav; } PLAN.total = at; const first = PLAN.steps.find(p => p.id).id; for (const s of UNIT.stages) { if (s.id === first) break; if (s.type !== 'cover') DONE.add(s.id); } }
+  // the steps the red line moves through: the lesson plan's, or simply the tasks with their planned minutes
+  const STEPS = ROLE !== 'teacher' ? [] : PLAN ? PLAN.steps : UNIT.stages.filter(s => s.type !== 'cover').map(s => ({ id: s.id, nav: s.nav, min: s.min || 5 }));
+  if (!PLAN) { let at = 0; for (const p of STEPS) { p.a = at; at += p.min; p.b = at; } }
+  const firstView = () => T.started && T.stage && stageById(T.stage) ? T.stage : UNIT.stages[0].id;      // a lesson that is going on opens where it was; every new one opens on the cover
+  let viewId = firstView();   // teacher: stage on the teacher's screen
   let viewAs = false;                           // teacher: "see it as the student does"
+
+  /* ---------- teacher: several students ---------- */
+  const roster = () => Object.keys(RS).filter(k => !T.gone[k] && (RS[k].joined || Object.keys(RS[k].ans || {}).length)).sort((x, y) => (T.order.indexOf(x) + 1 || 999) - (T.order.indexOf(y) + 1 || 999));
+  const onl = k => Date.now() - (AT[k] || 0) < 9000;
+  const nameOf = k => T.names[k] || (RS[k] || {}).name || (roster().length > 1 ? 'Student ' + ((T.nums || {})[k] || roster().indexOf(k) + 1) : 'Student');
+  // a student without a name keeps the same number, also after "Clear all answers" or when somebody else is taken off the list
+  function numFor(sid) { const N = T.nums = T.nums || {}, used = Object.keys(RS).filter(k => k !== sid && !T.gone[k]).map(k => N[k]); if (N[sid] && !used.includes(N[sid])) return; let n = 1; while (used.includes(n)) n++; N[sid] = n; }
+  const many = () => cur === '*' || roster().length > 1;
+  const allR = () => { const L = roster(); return { ...blank(), joined: true, ver: VER, view: T.stage, at: Math.max(0, ...L.map(k => RS[k].at || 0)) }; };
+  function use(sid) { cur = sid; if (sid === '*') { R = allR(); rAt = Math.max(0, ...roster().map(k => AT[k] || 0)); T.P['*'] = P0(); } else { R = RS[sid] || blank(); rAt = AT[sid] || 0; } }
+  function as(sid, fn) { const c = cur, r = R, a = rAt; use(sid); try { return fn(); } finally { cur = c; R = r; rAt = a; } }
+  function choose(sid) { use(sid); T.cur = sid; lateAt = oldAt = 0; mir.last = ''; tPop = null; if (sid === '*') viewAs = false; if (T.show && T.show.sid && T.show.sid !== sid) T.show.sid = null; commit(); }
+  // one student: that one. Two or more: "Everyone", until the teacher taps a name
+  function settle() { const L = roster(); let c = cur; if (L.length > 1 && T.lone !== false) { T.lone = false; c = '*'; } else if (L.length < 2) { T.lone = true; if (!L.includes(cur)) c = L[0] || 'first'; } else if (cur !== '*' && !L.includes(cur)) c = '*'; if (c !== cur) { T.cur = c; use(c); mir.last = ''; if (c === '*') viewAs = false; return true; } use(cur); return false; }
 
   /* ---------- network: three relays, same encrypted snapshot on each ---------- */
   const RELAYS = ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt', 'wss://test.mosquitto.org:8081/mqtt'];
-  const topicOut = 'gcu1/' + room + '/' + (ROLE === 'teacher' ? 't' : 's');
-  const topicIn = 'gcu1/' + room + '/' + (ROLE === 'teacher' ? 's' : 't');
-  const net = { c: [], up: RELAYS.map(() => false), heard: RELAYS.map(() => 0), lastIn: 0, inAt: 0, lastOut: 0, away: 0 };
+  // t: teacher to students. s: students to the teacher, each with an address of their own. b: teacher to the shared page. c: shared page to the teacher
+  const TP = x => 'gcu1/' + room + '/' + x;
+  const topicOut = BOARD ? TP('c') : ROLE === 'teacher' ? TP('t') : TP('s/' + (S.sid || 'x'));
+  const topicsIn = BOARD ? [TP('b')] : ROLE === 'teacher' ? [TP('s'), TP('s/+'), TP('c')] : [TP('t')];
+  const wanted = t => topicsIn.includes(t) || (ROLE === 'teacher' && (t === topicOut || t.startsWith(TP('s/'))));
+  const net = { c: [], up: RELAYS.map(() => false), heard: RELAYS.map(() => 0), src: {}, lastOut: 0, away: 0 };
   // a steady clock. Browsers slow the timers of a page that is in the background down to one a minute, so the other side would think
   // that this page has gone; a small worker keeps the time instead
   function steady(fn, ms) {
@@ -83,15 +140,21 @@
   }
   // only one teacher page may lead: if the teacher link is open twice, the page opened last leads and the other one goes quiet
   const INST = Math.random().toString(36).slice(2); let born = Date.now(), passive = false;
+  // a teacher page that opens first asks whether another one is leading (on this computer or on a phone) and takes the lesson over from it as it stands
+  let waiting = ROLE === 'teacher', wT = 0;
+  function askLead() { waiting = true; clearTimeout(wT); wT = setTimeout(() => { waiting = false; push(0); }, LOCAL ? 250 : 1800); sendMsg({ type: 'who' }); }
+  // the shared page is often on this very computer: a direct line, beside the relays
+  const near = !LOCAL && !MIRROR && window.BroadcastChannel ? new BroadcastChannel('gcu-near:' + room) : null;
+  if (near) near.onmessage = async e => { const d = e.data || {}; if (!wanted(d.t) || !(BOARD || d.t === TP('c'))) return; try { netIn(await open(d.body)); } catch (x) { } };
   function netStart() {
-    if (MIRROR) { mirrorStart(); return; }
+    if (HOME) return; if (MIRROR) { mirrorStart(); return; }
     if (LOCAL) {
       const ch = new BroadcastChannel('live-lesson:' + room);
       net.c = [{ publish: (t, body) => ch.postMessage({ t, body }) }]; net.up = [true];
-      ch.onmessage = async e => { const d = e.data || {}; if (d.t === topicIn || (ROLE === 'teacher' && d.t === topicOut)) { let m; try { m = await open(d.body); } catch (x) { return; } netIn(m); } };
-      paintStatus(); push(); return;
+      ch.onmessage = async e => { const d = e.data || {}; if (wanted(d.t)) { let m; try { m = await open(d.body); } catch (x) { return; } netIn(m); } };
+      paintStatus(); if (waiting) askLead(); else push(); return;
     }
-    RELAYS.forEach((u, i) => link(i));
+    RELAYS.forEach((u, i) => link(i)); if (waiting) { clearTimeout(wT); wT = setTimeout(() => { waiting = false; push(0); }, 6000); }
     // a phone that was asleep or changed from wifi to mobile data holds dead connections that still look open: open new ones at once
     const back = () => { if (document.visibilityState === 'visible') { net.away = 0; relink(5000); push(0); } };
     document.addEventListener('visibilitychange', back); window.addEventListener('pageshow', e => { if (e.persisted) back(); });
@@ -103,7 +166,7 @@
     try { c = mqtt.connect(RELAYS[i], { clientId: 'gcu_' + Math.random().toString(36).slice(2, 12), keepalive: 20, reconnectPeriod: 2500, connectTimeout: 9000, clean: true }); } catch (e) { return; }
     net.c[i] = c; const mine = () => net.c[i] === c;
     // every page also listens to its own messages: the echo proves that the connection is alive
-    c.on('connect', () => { if (!mine()) return; net.up[i] = true; net.heard[i] = Date.now(); c.subscribe([topicIn, topicOut], () => push(0)); paintStatus(); });
+    c.on('connect', () => { if (!mine()) return; net.up[i] = true; net.heard[i] = Date.now(); c.subscribe([...topicsIn, topicOut], () => { if (waiting) askLead(); else push(0); }); paintStatus(); });
     c.on('close', () => { if (mine()) { net.up[i] = false; paintStatus(); } });
     c.on('error', () => { });
     c.on('message', async (t, payload) => {
@@ -112,28 +175,47 @@
       netIn(m);
     });
   }
-  function relink(ms) { if (!LOCAL && !MIRROR) RELAYS.forEach((u, i) => { if (Date.now() - net.heard[i] > ms) link(i); }); }      // silent for too long: a fresh connection
+  function relink(ms) { if (!LOCAL && !MIRROR && !HOME) RELAYS.forEach((u, i) => { if (Date.now() - net.heard[i] > ms) link(i); }); }      // silent for too long: a fresh connection
   function netIn(m) {
     if (!m || !m.n) return;
-    if (ROLE === 'teacher' && m.type !== 's') {
-      if (m.inst && m.inst !== INST && m.born > born && !passive) { passive = true; paintStatus(); }
+    if (ROLE === 'teacher' && m.type !== 's' && m.type !== 'c') {
+      if (!m.inst || m.inst === INST) return;
+      if (m.type === 'hand') { if (m.to === INST) handIn(m); return; }
+      if (m.type === 'who' && m.born > born && !passive && !waiting) handOver(m.inst);
+      else if (m.type !== 'who' && m.born > born && !passive) { passive = true; paintStatus(); }
       return;
     }
-    if (ROLE === 'student' && m.type === 's') return;
-    if (m.n <= net.lastIn && Date.now() - net.inAt < 10000) return;      // older than what we have; after ten silent seconds anything is news (another device, another clock)
-    net.lastIn = m.n; net.inAt = Date.now(); receive(m);
+    if (ROLE === 'student' && (m.type === 's' || m.type === 'c' || m.type === 'who' || m.type === 'hand' || (m.type === 'b') !== BOARD)) return;
+    const q = m.type === 's' ? 's' + (m.sid || '') : m.type === 'c' ? 'c' : 't', src = net.src[q] = net.src[q] || { n: 0, at: 0 };
+    if (m.n <= src.n && Date.now() - src.at < 10000) return;      // older than what we have; after ten silent seconds anything is news (another device, another clock)
+    src.n = m.n; src.at = Date.now(); receive(m);
   }
-  async function sendMsg(obj) {
-    if (passive || MIRROR) return;
+  async function handOver(to) { const box = await seal({ T, RS }, await impKey(kTeach)); await sendMsg({ type: 'hand', to, box }); passive = true; paintStatus(); }
+  async function handIn(m) {
+    if (!waiting) return; let d; try { d = await open(m.box, await impKey(kTeach)); } catch (e) { return; }
+    if ((d.T.savedAt || 0) >= (T.savedAt || 0)) {
+      Object.keys(T).forEach(k => delete T[k]); Object.assign(T, d.T); RS = d.RS || {}; cur = T.cur || 'first'; tSetup(); use(cur); viewId = firstView();
+      save('T', T); save('RS', RS);
+    }
+    clearTimeout(wT); waiting = false; push(0); paint();
+  }
+  async function sendMsg(obj, to) {
+    if (passive || MIRROR || HOME || (waiting && obj.type !== 'who')) return;
     if (ROLE === 'teacher') { obj.inst = INST; obj.born = born; }
     obj.n = net.lastOut = Math.max(Date.now(), net.lastOut + 1);
-    const body = await seal(obj);
-    net.c.forEach((c, i) => { if (c && net.up[i]) { try { c.publish(topicOut, body); } catch (e) { } } });
+    const body = await seal(obj), t = to || topicOut;
+    net.c.forEach((c, i) => { if (c && net.up[i]) { try { c.publish(t, body); } catch (e) { } } });
+    if (near && (BOARD || t === TP('b'))) near.postMessage({ t, body });
   }
   let pushTimer = 0;
-  function push(soon) { clearTimeout(pushTimer); pushTimer = setTimeout(() => sendMsg(ROLE === 'teacher' ? teacherSnap() : studentSnap()), soon === undefined ? 50 : soon); }
+  function push(soon) { clearTimeout(pushTimer); pushTimer = setTimeout(() => { if (BOARD) return void sendMsg({ type: 'c' }); if (ROLE === 'student') return void sendMsg(studentSnap()); cdSeal().then(() => { sendMsg(teacherSnap()); if (boardOn(40000)) sendMsg(boardSnap(), TP('b')); }); }, soon === undefined ? 50 : soon); }
   steady(() => { relink(12000); push(0); }, 3500);   // heartbeat: also repairs anything that was lost
-  document.addEventListener('visibilitychange', () => { if (ROLE === 'student' && document.visibilityState === 'hidden') sendMsg(studentSnap()); });
+  document.addEventListener('visibilitychange', () => { if (ROLE === 'student' && !BOARD && document.visibilityState === 'hidden') sendMsg(studentSnap()); });
+  // the same student page open in two tabs of one browser is one student: the tabs share their answers, or a forgotten old tab would keep sending its own, older ones over the new ones
+  if (ROLE === 'student' && !BOARD && !MIRROR) window.addEventListener('storage', e => {
+    if (e.key !== LS + ':S' || !e.newValue) return; let d; try { d = JSON.parse(e.newValue); } catch (x) { return; } if (!d || !d.ans || d.sid !== S.sid) return;
+    const before = sig(); Object.keys(S).forEach(k => delete S[k]); Object.assign(S, d); if (before !== sig()) paint(); else fillAll(); push(0);
+  });
 
   /* ---------- marking (teacher only: the student page has no key) ---------- */
   const norm = s => String(s || '').toLowerCase().replace(/[’‘]/g, "'").replace(/[.,;:!?]+$/g, '').replace(/\s+/g, ' ').trim();
@@ -143,11 +225,14 @@
     const go = (i, run) => { if (run.length + L.length - i < best.length) return; if (i === L.length) { if (hit(run) > top) { best = run; top = hit(run); } return; } if (!run.length || +st.keys[L[i]][0] > +st.keys[run[run.length - 1]][0]) go(i + 1, [...run, L[i]]); go(i + 1, run); };
     go(0, []); return new Set(best.length > 1 || L.length === 1 && a[L[0]] === st.keys[L[0]][0] ? best : []);
   }
+  // type 'two': one, two or three gaps in a line, one mark for the line; the gaps are f + a, b, c
+  const parts = (st, f) => 'abc'.slice(0, ((st.items.find(x => x.id === f) || {}).text || '').split('{}').length - 1 || 2).split('').map(c => f + c);
   function mark(st) {
     const a = R.ans[st.id] || {}, out = { f: {}, got: 0, max: 0 }, each = st.marksEach || 1;
     const run = st.type === 'order' ? orderRun(st, a) : null;
     for (const [f, accepted] of Object.entries(st.keys || {})) {
-      const ok = run ? run.has(f) : accepted.map(norm).includes(norm(a[f]));
+      const said = st.type === 'two' ? parts(st, f).map(p => norm(a[p])).join(' \u2026 ') : a[f];      // one mark: every gap of the line must be right
+      const ok = run ? run.has(f) : accepted.concat(((T.acc || {})[st.id] || {})[f] || []).map(norm).includes(norm(said));      // T.acc: typed answers the teacher accepted in the lesson
       let pts = ok ? each : 0;
       const adj = (T.adj[st.id] || {})[f]; if (adj !== undefined) pts = adj;
       out.f[f] = pts; out.got += pts; out.max += each;
@@ -155,32 +240,161 @@
     return out;
   }
   const marked = st => st.keys && st.type !== 'lead';
-  const OPEN = ['lead', 'claims', 'writing', 'goals', 'check', 'task'], EXAM = ['gaps', 'mcq', 'kwt', 'choice', 'order', 'focus'];   // sent and changeable / marked against a key
+  const OPEN = ['lead', 'claims', 'writing', 'goals', 'check', 'task', 'model'], EXAM = ['gaps', 'mcq', 'kwt', 'choice', 'order', 'focus', 'bank', 'two', 'lines'];   // sent and changeable / marked against a key
   function teacherSnap() {
-    const o = { type: 't', ver: VER, stage: T.stage, ended: T.ended, reopen: T.reopen, focus: T.focus, video: T.video, marks: {}, keys: {}, trOn: Object.keys(T.tr).filter(k => T.tr[k]), ww: null, wipe: T.wipe || 0, point: T.point || null, opts: T.opts || {} };
+    const o = { type: 't', ver: VER, stage: T.stage, ended: T.ended, reopen: T.reopen, focus: T.focus, video: T.video, marks: {}, keys: {}, trOn: Object.keys(T.tr).filter(k => T.tr[k]), ww: null, per: {}, wipe: T.wipe || 0, point: T.point || null, opts: T.opts || {}, play: Object.keys(T.play || {}).filter(k => T.play[k]), pic: T.pic || null, m3: m3Out() };
     for (const st of UNIT.stages) {
-      if (marked(st) && (R.sub[st.id] || T.ended[st.id])) o.marks[st.id] = mark(st);
       if (st.keys && T.ended[st.id]) { o.keys[st.id] = {}; for (const [f, acc] of Object.entries(st.keys)) o.keys[st.id][f] = acc[0]; }
     }
     o.rules = {}; for (const st of UNIT.stages) if (st.rule && T.ended[st.id]) o.rules[st.id] = st.rule;
     o.gm = {}; let wwOn = false;
-    for (const st of UNIT.stages) if (isGame(st)) { o.gm[st.id] = gmVerdict(st, (R.gm || {})[st.id]); if (o.gm[st.id].fmt === 'ww') wwOn = true; }
+    for (const st of UNIT.stages) if (isGame(st)) { o.gm[st.id] = gmVerdict(st, null); if (o.gm[st.id].fmt === 'ww') wwOn = true; }
+    for (const k of Object.keys(RS)) if (onl(k) || k === cur) as(k, () => {      // each student's own marks and game results
+      const q = o.per[k] = { marks: {}, gm: {} };
+      for (const st of UNIT.stages) { if (marked(st) && (R.sub[st.id] || T.ended[st.id])) q.marks[st.id] = mark(st); if (isGame(st) && (R.gm || {})[st.id]) q.gm[st.id] = gmVerdict(st, R.gm[st.id]); }
+    });
+    for (const [k, box] of cdBoxes()) (o.per[k] = o.per[k] || { marks: {}, gm: {} }).cd = box;
     const g = (UNIT.wordwall.games || [])[T.ww]; if (g && wwOn) o.ww = { url: g.url, embed: g.embed !== false };
     return o;
   }
+  // what one student's page takes from the common message
+  const mine = (m, sid) => { const q = (m.per || {})[sid]; if (m.per) { m.cd = q && q.cd || null; m.marks = q ? q.marks : {}; m.gm = { ...m.gm, ...(q ? q.gm : {}) }; delete m.per; } return m; };
+  /* ---------- the 3D model of a "model" stage (model3d.js): one view for everybody ----------
+     Teacher, students and the shared page each draw their own copy. What travels is a few numbers (rank, age, group, the camera), counted by n:
+     the higher number is the newer view, and when two people move at once the teacher's wins. "Show the cuts" is the teacher's alone */
+  const M3 = { m: null, wait: false, t: 0 }, m3Box = () => ROLE === 'teacher' ? T : S, m3At = id => ((m3Box().m3 || {})[id]) || null;
+  function m3Out() { const id = ROLE === 'teacher' ? T.stage : G.stage, s = m3At(id); return s ? { id, s, lock: ROLE === 'teacher' && !!T.m3lock } : null; }
+  function m3In(m, board) {      // a view that came from the other side; true when it is newer than ours and was taken
+    const st = m && m.s && stageById(m.id); if (!st || st.type !== 'model') return false; const was = m3At(m.id), a = +m.s.n || 0, b = was ? was.n : 0, t = ROLE === 'teacher';
+    if (t ? a <= b || m.id !== T.stage || (T.m3lock && !board) : a < b && !m.lock) return false;
+    const s = {}; for (const k of ['rank', 'group', 'sel', 'sel2']) if (typeof m.s[k] === 'string') s[k] = m.s[k].slice(0, 80); for (const k of ['age', 'yaw', 'pit', 'zoom']) if (Number.isFinite(m.s[k])) s[k] = m.s[k]; s.floors = m.s.floors === true;
+    s.shown = m.s.shown === true; if (t && !board) s.shown = !!(was && was.shown && was.group === s.group); s.n = a; (m3Box().m3 = m3Box().m3 || {})[m.id] = s; return true;
+  }
+  function m3Load() {      // the drawing code is large, so it is fetched when a lesson with a model opens, not before
+    if (M3.wait || M3.m) return; M3.wait = true; const get = f => new Promise((ok, no) => { const s = document.createElement('script'); s.src = f + '?v=' + VER; s.onload = ok; s.onerror = no; document.head.appendChild(s); });
+    get('three.min.js').then(() => get('model3d.js')).then(() => { M3.m = window.Model3D(UNIT.tree, { change: m3Change, ans: m3Ans, filled: () => setTimeout(m3Fill, 0) }); M3.wait = false; fillAll(); }).catch(() => { setTimeout(() => { M3.wait = false; }, 4000); });
+  }
+  if (UNIT.tree) setTimeout(m3Load, 600);
+  const m3Fill = () => { const root = $('.stage', app), st = root && stageById(root.dataset.stage); if (st && st.type === 'model') fillAll(); };
+  function m3Change(s, soon) {
+    if (MIRROR) return; const id = ROLE === 'teacher' ? viewId : G.stage, was = m3At(id); s.n = Math.max(was ? was.n : 0, 0) + 1; (m3Box().m3 = m3Box().m3 || {})[id] = s;
+    const go = () => { M3.t = 0; M3.at = Date.now(); if (ROLE === 'teacher') save('T', T); else if (!BOARD) save('S', S); if (BOARD) sendMsg({ type: 'c', cmd: 'm3', m3: { id, s: m3At(id) } }); else push(0); };
+    if (!soon) { clearTimeout(M3.t); go(); } else if (!M3.t) M3.t = setTimeout(go, Math.max(0, 260 - (Date.now() - (M3.at || 0))));      // while somebody is turning it: four times a second at most
+  }
+  function m3Ans(p) { if (ROLE === 'teacher' || MIRROR) return; const id = G.stage, a = (S.ans[id] = S.ans[id] || {}); if (S.sub[id] || G.ended[id]) return; for (const [k, v] of Object.entries(p)) if (v) a[k] = v; else delete a[k]; if (BOARD) save('B', B); else save('S', S); push(0); fillAll(); }
+  function m3Paint(root, st) {
+    const box = $('[data-m3]', root); if (!box) return; if (!M3.m) { if (!box.firstChild) box.innerHTML = '<p class="wait">The 3D model is loading \u2026</p>'; m3Load(); return; }
+    if (box.firstChild !== M3.m.el) { box.textContent = ''; box.appendChild(M3.m.el); }
+    const t = ROLE === 'teacher', lock = !t && !BOARD && !!(G.m3 && G.m3.lock);
+    M3.m.show({ id: st.id, view: st.view, nodes: st.nodes, state: m3At(st.id) || st.first || {}, ans: t ? cur === '*' ? {} : R.ans[st.id] || {} : S.ans[st.id] || {}, mode: t ? 'teacher' : 'student', may: !MIRROR && !lock, reveal: t || BOARD || HOME, locked: t || MIRROR || !!S.sub[st.id] || !!G.ended[st.id] });
+  }
+  function m3Readable(st, a) {      // for the lesson record: the notes, the guesses and the links, in words
+    const o = {}, sets = Object.keys((UNIT.tree || {}).sets || {}), name = k => ((st.nodes || []).find(n => n[0] === k) || [k, k])[1]; for (const f of st.fields || []) if (a[f.id]) o[f.label] = a[f.id];
+    for (const [f, v] of Object.entries(a)) { const g = f.match(/^g(\d)$/); if (g && v) o['Guess, ' + sets[g[1]]] = v + (v === '1' ? ' cut' : ' cuts'); }
+    for (const k of String(a.links || '').split('|').filter(Boolean)) { const [x, y] = k.split('>'); o[name(x) + ' \u2192 ' + name(y)] = String(a[k] || '').trim() || '(no words yet)'; } return o;
+  }
+  /* ---------- teacher: the page to share ---------- */
+  let boardAt = 0, cmdAt = 0;
+  const boardOn = ms => Date.now() - boardAt < (ms || 9000);
+  const shown = () => { const w = T.show; return w && T.stage && w.id === T.stage ? w : { sid: null, key: false }; };      // a new task always starts with nothing shown
+  function showOn(o) { T.show = { id: T.stage, ...shown(), ...o }; T.show.id = T.stage; commit(); }
+  function boardSnap() {      // nothing goes to the shared page that the teacher has not switched on for the present task
+    const w = shown(), st = stageById(T.stage), r = w.sid && RS[w.sid], sn = teacherSnap(), out = !!(r && (r.sub[w.id] || T.ended[w.id]));
+    const t = { stage: T.stage, closed: !!T.closed, ended: {}, reopen: {}, marks: {}, keys: {}, rules: {}, gm: {}, ww: null, video: sn.video, point: sn.point, opts: sn.opts, wipe: sn.wipe, trOn: sn.trOn, pic: sn.pic, m3: sn.m3, focus: 0 };
+    if (w.key && st && st.keys) { t.keys[w.id] = {}; for (const [f, acc] of Object.entries(st.keys)) t.keys[w.id][f] = acc[0]; if (st.rule) t.rules[w.id] = st.rule; }
+    if (r && out && st.keys) t.marks[w.id] = as(w.sid, () => mark(st));
+    const tr = {}; if (st && T.tr[st.id] && st.transcriptPart) tr[st.id] = UNIT.transcripts[st.transcriptPart];
+    if (st && st.type === 'cards') t.cdb = cdBoard(st);
+    return { type: 'b', t, tr, s: r ? { ans: { [w.id]: r.ans[w.id] || {} }, sub: out ? { [w.id]: true } : {} } : null, key: !!w.key };
+  }
+  function boardGo(d) {      // the arrows on the shared page: teacher and students move together
+    const i = UNIT.stages.findIndex(x => x.id === T.stage) + d, x = UNIT.stages[Math.max(0, i)]; if (!x || x.id === T.stage) return;
+    finishing = false; notesOpen = false; T.pic = null; T.closed = 0; T.stage = viewId = x.id; clockOn(); commit();
+  }
+  const kindOf = st => st.keys && marked(st);
+  // teacher: everyone's answers to the task on the teacher's page, side by side
+  // a typed answer that isn't on the list: the teacher can accept it. It counts for every student who gives the same answer
+  const TYPED = ['gaps', 'two', 'kwt'], canAcc = st => TYPED.includes(st.type) && !(T.opts || {})[st.id];
+  const accHtml = (st, f, v) => canAcc(st) && v ? '<button type="button" class="acc" data-acc="' + esc(f) + '" data-w="' + esc(v) + '" title="Counts this answer as right">Accept</button>' : '';
+  function accPaint(root, st, marks) {
+    if (!canAcc(st)) return; const a = R.ans[st.id] || {};
+    $$('.key[data-k]', root).forEach(k => {
+      const f = k.dataset.k, P = st.type === 'two' ? parts(st, f).map(p => String(a[p] || '').trim()) : [String(a[f] || '').trim()], v = P.every(Boolean) ? P.join(' \u2026 ') : '', got = v && (((T.acc || {})[st.id] || {})[f] || []).some(w => norm(w) === norm(v));
+      const h = !marks || !v || marks.f[f] === undefined ? '' : got ? '<button type="button" class="acc un" data-unacc="' + esc(f) + '" data-w="' + esc(v) + '" title="Takes it back">\u2713 Accepted</button>' : marks.f[f] === 0 ? accHtml(st, f, v) : '';
+      let b = k.nextElementSibling; if (!b || !b.classList.contains('accs')) { if (!h) return; b = document.createElement('span'); b.className = 'accs'; k.after(b); }
+      if (b._h !== h) { b._h = h; b.innerHTML = h; }
+    });
+  }
+  if (ROLE === 'teacher') document.addEventListener('click', e => {
+    const b = e.target.closest && e.target.closest('[data-acc],[data-unacc]'); if (!b) return; const st = stageById(viewId), f = b.dataset.acc || b.dataset.unacc, L = ((T.acc = T.acc || {})[st.id] = T.acc[st.id] || {}), was = (L[f] || []).filter(w => norm(w) !== norm(b.dataset.w));
+    L[f] = b.dataset.acc ? [...was, b.dataset.w] : was; if (!L[f].length) delete L[f]; if (T.adj[st.id]) delete T.adj[st.id][f]; commit();
+  });
+  const stateOf = k => { const r = RS[k]; return !onl(k) ? 'not connected' : r.hid ? 'away' : !T.stage || r.view === T.stage ? '' : 'on another task'; };
+  function groupHtml(st) {
+    if (st.type === 'cards') return '';      // the cards show who has which role and how far everybody is
+    const L = roster(); if (!L.length) return '';
+    const head = k => { const m = kindOf(st) ? as(k, () => mark(st)) : null, w = stateOf(k), sent = RS[k].sub[st.id]; const mm = chkLive ? m : null; return '<button type="button" class="gname" data-stu="' + esc(k) + '" title="See this student\u2019s page"><i class="dot' + (onl(k) ? ' on' : '') + '"></i>' + esc(nameOf(k)) + '</button><small>' + (mm ? mm.got + '/' + mm.max : '') + (sent ? ' <b class="gsent">sent</b>' : '') + (w ? ' <em>' + w + '</em>' : '') + '</small>'; };
+    if (kindOf(st)) {
+      const say = (f, v) => { if (st.type === 'two') return v; if (st.type === 'choice' || st.type === 'focus') { const i = v ? 'ABCD'.indexOf(v) : -1; return i < 0 ? '' : (st.letters || 'ABCD')[i]; } return v; }, ms = L.map(k => as(k, () => RS[k].sub[st.id] || !chkLive ? mark(st) : liveMarks(st)));
+      // violet = chosen. Green or red only with "Check live" on, or in a row the teacher opened with Show
+      const cell = (k, i, f, acc) => {
+        const a = RS[k].ans[st.id] || {}, v = st.type === 'two' ? parts(st, f).map(p => a[p]).filter(Boolean).join(' \u2026 ') : a[f], see = chkLive || SH.s.has(f), x = ms[i].f[f], hue = ok => !see || ok === undefined ? 'pk' : ok ? 'ok' : 'no';
+        if (st.type === 'lines') {
+          const inc = v ? v !== '\u2713' : !!((((RS[k].ui || {}).xw || {})[st.id] || {})[f]); if (!v && !inc) return '">';
+          return 'pills"><span class="vp ' + hue(inc === !acc.includes('\u2713')) + '">\u201c' + (inc ? 'Incorrect' : 'Correct') + '\u201d</span>' + (!inc ? '' : v ? '<b class="vw ' + hue(x > 0) + '">' + esc(v) + '</b>' : '<i class="vw">word?</i>');
+        }
+        const c = v ? hue(x === undefined ? undefined : x > 0) : ''; return c + '">' + esc(say(f, v || '')) + (c === 'no' ? accHtml(st, f, v) : '');
+      };
+      return '<table class="gtab' + (L.length > 4 ? ' lots' : '') + '"><thead><tr><th></th><th>Key</th>' + L.map(k => '<th>' + head(k) + '</th>').join('') + '</tr></thead><tbody>' + Object.entries(st.keys).map(([f, acc]) => '<tr data-row="' + esc(f) + '"><td class="n1">' + esc((st.items || []).find(x => x.id === f && st.type === 'order') ? st.items.find(x => x.id === f).text : f) + '</td><td class="gkey">' + (T.ended[st.id] || SH.s.has(f) ? esc(say(f, acc[0])) : '<button type="button" class="gshow" data-gkey="' + esc(f) + '">Show</button>') + '</td>' +
+        L.map((k, i) => '<td class="' + cell(k, i, f, acc) + '</td>').join('') + '</tr>').join('') + '</tbody></table>';
+    }
+    return '<ul class="glist">' + L.map(k => {
+      let x = '';
+      if (isGame(st)) as(k, () => { const s = gmLive(st), D = s ? gmDerive(st, s, gmVerdict(st, s)) : null, h = Object.values((T.gmHist || {})[st.id] || {}); x = !D ? 'has not opened the game yet' : s.go === false ? 'has not pressed Start yet' : D.right + ' right, ' + D.wrong + ' wrong of ' + D.N + (D.pts === undefined ? '' : ' \u00b7 ' + D.pts + (D.fmt === 'bet' ? ' in chips' : ' points')) + (D.done ? ' \u00b7 finished' : ''); if (h.length > 1) x += ' \u00b7 ' + h.length + ' rounds'; });
+      else if (hasAns(st)) x = Object.entries(readable(st, RS[k].ans[st.id] || {})).filter(([, v]) => String(v || '').trim()).map(([l, v]) => '<b>' + esc(l === 'w' ? 'Text' : l) + ':</b> ' + esc(v)).join('<br>');
+      return '<li>' + head(k) + (x ? '<p>' + (isGame(st) ? esc(x) : x) + '</p>' : hasAns(st) ? '<p class="nope">nothing yet</p>' : '') + '</li>';
+    }).join('') + '</ul>';
+  }
+  const hasAns = st => [...OPEN, ...EXAM].includes(st.type);
+  function barHtml() {      // the students, and what is on the shared page
+    const L = roster(), st = stageById(T.stage), w = shown(), on = boardOn(); let h = '';
+    if (L.length > 1) h += '<div class="stus" role="group" aria-label="Students"><button type="button" class="chip' + (cur === '*' ? ' on' : '') + '" data-stu="*">Everyone</button>' + L.map(k => '<button type="button" class="chip' + (cur === k ? ' on' : '') + '" data-stu="' + esc(k) + '"><i class="dot' + (onl(k) ? ' on' : '') + '"></i>' + esc(nameOf(k)) + (st && RS[k].sub[st.id] ? ' \u2713' : '') + '</button>').join('') + (cur !== '*' && !onl(cur) ? '<button type="button" class="chip out" id="stuOut" title="Takes this student off the list. If the page is opened again, the student comes back.">Remove ' + esc(nameOf(cur)) + '</button>' : '') + (cur !== '*' && !RS[cur].name ? '<input id="stuName" maxlength="24" placeholder="Name this student" value="' + esc(T.names[cur] || '') + '">' : '') + '</div>';
+    if (L.length === 1 && !PANEL) h += '<p class="stu1">When a second student joins, a table with everybody\u2019s answers appears here.</p>';
+    if (on || PANEL) {
+      const play = st && isGame(st), vid = st && st.type === 'video', can = on && st && hasAns(st) && !play;
+      h += '<div class="brd' + (w.sid || w.key ? ' live' : '') + '"><b>Shared page:</b> ' + (!on ? '<span class="off">not open</span>' : '<span>' + (!st ? 'cover' : play ? 'a short message (the game is on the students\u2019 own pages)' : vid ? 'the video, with sound' : st.type === 'cards' ? (cdOf(st).reveal ? 'the revealed cards' : 'the title and the time, no card') : w.sid || w.key ? 'shows ' + [w.sid ? esc(nameOf(w.sid)) + '\u2019s work' : '', w.key ? 'the answers' : ''].filter(Boolean).join(' and ') : 'only the task') + '</span>') +
+        (can ? '<span class="brb">' + (cur !== '*' && L.includes(cur) ? '<button type="button" class="chip' + (w.sid === cur ? ' on' : '') + '" data-show1="sid">' + (w.sid === cur ? 'Hide' : 'Show') + ' ' + esc(nameOf(cur)) + '\u2019s work</button>' : '') + (st.keys && marked(st) ? '<button type="button" class="chip' + (w.key ? ' on' : '') + '" data-show1="key">' + (w.key ? 'Hide' : 'Show') + ' answers</button>' : '') + '</span>' : '') + '</div>';
+    }
+    return h;
+  }
+  function barFill() {
+    const b = $('#stubar'); if (!b) return; const h = barHtml(); if (b._h !== h) { b._h = h; b.innerHTML = h; b.hidden = !h; }
+    const g = $('#group'), st = stageById(viewId); if (g) { const x = cur === '*' ? groupHtml(st) : ''; if (g._h !== x) { g._h = x; g.innerHTML = x; g.hidden = !x; } }
+  }
+  if (ROLE === 'teacher') document.addEventListener('click', e => {
+    const gk = e.target.closest && e.target.closest('[data-gkey]'); if (gk) { SH.s.add(gk.dataset.gkey); fillAll(); return; }
+    const c = e.target.closest && e.target.closest('[data-stu],[data-show1],#stuOut'); if (!c || c.disabled) return;
+    if (c.id === 'stuOut') { T.gone[cur] = 1; T.show = null; settle(); commit(); }
+    else if (c.dataset.stu) choose(c.dataset.stu);
+    else if (c.dataset.show1 === 'key') showOn({ key: !shown().key });
+    else showOn({ sid: shown().sid === cur ? null : cur });
+  });
+
+  if (ROLE === 'teacher') document.addEventListener('change', e => { if (e.target.id !== 'stuName') return; const v = e.target.value.trim(); if (v) T.names[cur] = v; else delete T.names[cur]; commit(); });
+
   function studentSnap() {
-    return { type: 's', ver: VER, hid: document.visibilityState === 'hidden', ans: S.ans, sub: S.sub, gm: S.gm, joined: S.joined, view: G.stage, vid: vidReport(), tr: Object.keys(G.tr), ph: phReport(),
-      ui: { w: document.documentElement.clientWidth, h: innerHeight, sy: Math.round(scrollY), z: +document.documentElement.style.getPropertyValue('--z') || 1, fit: fitMem.k, snd: sndOn(), cal: CALM.matches, mov: moveOn() } };
+    return { type: 's', pk: cdPub, sid: S.sid, name: S.name || '', old: !!S.old, ver: VER, hid: document.visibilityState === 'hidden', ans: S.ans, sub: S.sub, gm: S.gm, m3: m3Out(), joined: S.joined, view: G.stage, vid: vidReport(), tr: Object.keys(G.tr), ph: phReport(),
+      ui: { w: document.documentElement.clientWidth, h: innerHeight, sy: Math.round(scrollY), z: +document.documentElement.style.getPropertyValue('--z') || 1, fit: fitMem.k, snd: sndOn(), cal: CALM.matches, mov: moveOn(), xw: S.xw || {}, tap: tapping(), pic: !!$('#bigpic') } };
   }
   const phReport = () => ph ? { k: ph.k, id: ph.id, ms: ph.ms, key: ph.k + ph.at, el: Date.now() - ph.at, bon: bon ? { cards: bon.cards, pos: bon.pos, down: !!bon.down, won: bon.won, look: bon.look, cap: ($('.gbon .gcap', app) || {}).textContent || '' } : null } : null;
-  if (ROLE === 'student' && !MIRROR) { let sT = 0; const tell = () => { clearTimeout(sT); sT = setTimeout(() => push(0), 250); }; window.addEventListener('scroll', tell, { passive: true }); window.addEventListener('resize', tell); }
+  if (ROLE === 'student' && !MIRROR && !BOARD) { let sT = 0; const tell = () => { clearTimeout(sT); sT = setTimeout(() => push(0), 250); }; window.addEventListener('scroll', tell, { passive: true }); window.addEventListener('resize', tell); }
   function mirrorStart() {
     document.body.classList.add('mirror'); net.up = [true];
     ['click', 'pointerdown', 'keydown', 'input', 'dragstart'].forEach(n => document.addEventListener(n, e => { e.preventDefault(); e.stopImmediatePropagation(); }, true));
     window.addEventListener('message', e => {
       if (e.source !== window.parent || e.origin !== location.origin || !e.data || !e.data.mir) return; if (e.data.back) { mirFree(false); mirFollow(); return; } const { t, s, tr, vh } = e.data, before = sig(); ['--uvh', '--usvh'].forEach(n => document.documentElement.style.setProperty(n, vh / 100 + 'px')); lowScreen(vh);
       Object.assign(MV, s.ui || {}); document.documentElement.style.setProperty('--z', MV.z); const zp = $('.zp'); if (zp) zp.textContent = Math.round(MV.z * 100) + '%'; calmSet();
-      S.ans = s.ans || {}; S.sub = s.sub || {}; S.gm = s.gm || {}; S.joined = !!s.joined; S.seen = { ...(t.reopen || {}) }; S.wipeSeen = t.wipe; S.focusSeen = t.focus; G = t; G.tr = tr; gAt = Date.now();
+      S.xw = MV.xw || {}; S.ans = s.ans || {}; S.sub = s.sub || {}; S.gm = s.gm || {}; S.joined = !!s.joined; S.seen = { ...(t.reopen || {}) }; S.wipeSeen = t.wipe; S.focusSeen = t.focus; S.m3 = {}; G = t; m3In(t.m3); G.tr = tr; gAt = Date.now(); CD.card = e.data.card || null;
       const p = s.ph; if (!p) { if (ph) phStop(); } else if (!ph || ph.key !== p.key) { phStop(); if (p.ms - p.el > 0 || p.k === 'bonus') { ph = { k: p.k, id: p.id, ms: p.ms, at: Date.now() - p.el, key: p.key }; if (p.k !== 'bonus') phT = setTimeout(phEnd, p.ms - p.el); } }
       if (ph && p && p.bon) bon = { ...p.bon, T: [] };
       const moved = before !== sig(); if (moved) paint(); else fillAll(); gmRefresh();
@@ -217,23 +431,53 @@
     f.style.cssText = 'width:' + w + 'px;height:' + tall + 'px;transform:scale(' + k + ')'; mir.vh = h;
     let fo = $('.fold', m); if (!fo) { fo = document.createElement('div'); fo.className = 'fold'; fo.innerHTML = '<span>The student\u2019s screen ends here</span>'; m.appendChild(fo); } let off = 0; try { off = live ? Math.max(0, (u.sy || 0) - f.contentWindow.scrollY) : 0; } catch (e) { } fo.hidden = (tall - h - off) * k < 40; fo.style.top = (h + off) * k + 'px'; fo.style.display = fo.hidden ? 'none' : '';
     let bk = $('.mback', m); if (!bk) { bk = document.createElement('button'); bk.type = 'button'; bk.className = 'mback'; bk.textContent = 'Back to what the student sees now'; bk.onclick = () => f.contentWindow.postMessage({ mir: 1, back: 1 }, location.origin); m.appendChild(bk); } bk.style.display = mir.free ? '' : 'none'; if (mir.free) fo.style.display = 'none';
-    if (mir.ready) { const d = { mir: 1, vh: mir.vh, t: teacherSnap(), s: R, tr: {} }; Object.keys(T.tr).filter(x => T.tr[x]).forEach(x => { d.tr[x] = UNIT.transcripts[stageById(x).transcriptPart]; }); const j = JSON.stringify(d); if (j !== mir.last) { mir.last = j; f.contentWindow.postMessage(JSON.parse(j), location.origin); } }
+    if (mir.ready) { const d = { mir: 1, card: cdFor(cur), vh: mir.vh, t: mine(teacherSnap(), cur), s: R, tr: {} }; Object.keys(T.tr).filter(x => T.tr[x]).forEach(x => { d.tr[x] = UNIT.transcripts[stageById(x).transcriptPart]; }); const j = JSON.stringify(d); if (j !== mir.last) { mir.last = j; f.contentWindow.postMessage(JSON.parse(j), location.origin); } }
   }
-  let lastTrSent = 0;
+  /* an answer given, or a task sent, outside the visible part of the teacher page: a small button at the edge says so. A click goes there; the page never moves by itself */
+  let news = null;
+  function newsFrom(sid, was, now) {
+    const st = stageById(viewId); if (!st || !EXAM.includes(st.type) || viewAs || finishing || PANEL || T.wipe > Date.now() - 6000) return;
+    const a = (was.ans || {})[st.id] || {}, b = now.ans[st.id] || {}, x = ((was.ui || {}).xw || {})[st.id] || {}, y = ((now.ui || {}).xw || {})[st.id] || {}, f = Object.keys(b).find(k => b[k] && b[k] !== a[k]) || Object.keys(y).find(k => y[k] && !x[k]);
+    if (now.sub[st.id] && !(was.sub || {})[st.id]) news = { id: st.id, sid, sent: 1 }; else if (f) news = { id: st.id, sid, f }; else return; setTimeout(newsPaint, 60);
+  }
+  function newsAt() {
+    const m = $('.tmain'); if (!news || !m || news.id !== viewId || viewAs || finishing) return null;
+    if (news.sent) return cur === '*' ? $('.gtab thead', m) : $('[data-foot]', m);
+    const f = CSS.escape(news.f); return cur === '*' ? $('.gtab [data-row="' + f + '"]', m) || $('.gtab [data-row="' + CSS.escape(news.f.replace(/[a-z]$/, '')) + '"]', m) : ['[data-xl="' + f + '"]', '[data-bg="' + f + '"]', '[data-ord="' + f + '"]', 'input[data-f="' + f + '"]', '[data-show="' + f + '"]', '[data-f="' + f + '"].sel', '[data-f="' + f + '"]'].map(q => $(q, m)).find(e => e && e.getClientRects().length) || null;
+  }
+  function newsPaint() {
+    let b = $('#news'); const e = newsAt(); if (!e) { if (b) b.remove(); if (news && news.id !== viewId) news = null; return; }
+    const r = e.getBoundingClientRect(), top = ($('.top') || $('header')).getBoundingClientRect().bottom, up = r.bottom < top + 8, down = r.top > innerHeight - 24 - (document.body.classList.contains('hasaud') && $('#audbar') ? $('#audbar').offsetHeight : 0);
+    if (!up && !down) { news = null; if (b) b.remove(); return; }
+    const st = stageById(viewId), n = news.f ? (news.f.match(/^\d+/) || [''])[0] : '', who = many() ? nameOf(news.sid) + ': ' : '', w = news.sent ? 'sent' : (st.type === 'lines' ? 'line ' : 'number ') + n + ' answered', t = (up ? '\u2191 ' : '\u2193 ') + (news.sent || n ? who + (who ? w : w[0].toUpperCase() + w.slice(1)) : who + 'new answer');
+    if (!b) { b = document.createElement('button'); b.type = 'button'; b.id = 'news'; b.className = 'btn'; b.onclick = () => { const x = newsAt(); news = null; b.remove(); if (x) x.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth' }); }; document.body.appendChild(b); }
+    b.classList.toggle('up', up); if (b.textContent !== t) b.textContent = t;
+  }
+  if (ROLE === 'teacher') { window.addEventListener('scroll', newsPaint, { passive: true, capture: true }); setInterval(newsPaint, 700); }
+  let lastTrSent = 0, rsT = 0;
+  if (ROLE === 'teacher') window.addEventListener('pagehide', () => save('RS', RS));
   function receive(m) {
     if (ROLE === 'teacher' && m.type === 's') {
-      const hadSub = JSON.stringify(R.sub), hadGm = JSON.stringify(R.gm || {});
-      const gap = Date.now() - rAt > 5000;
-      R = { ver: m.ver, hid: !!m.hid, ph: m.ph || null, ui: m.ui || R.ui, ans: m.ans || {}, sub: m.sub || {}, gm: m.gm || {}, joined: m.joined, view: m.view, vid: m.vid, tr: m.tr || [], at: Date.now() };
-      rAt = Date.now(); save('R', R);
+      const sid = m.sid || 'first', was = RS[sid] || blank(), hadSub = JSON.stringify(was.sub), hadGm = JSON.stringify(was.gm || {}), hadName = nameOf(sid), listed = roster().length;
+      const gap = !AT[sid] || Date.now() - AT[sid] > 5000;
+      if (m.old && !RS[sid] && RS.first && JSON.stringify(RS.first.ans) === JSON.stringify(m.ans || {})) { T.P[sid] = T.P.first || P0(); delete RS.first; delete T.P.first; if (cur === 'first') { cur = T.cur = sid; } }      // the one student of a room from before there were numbers
+      const now = RS[sid] = { pk: m.pk || null, name: String(m.name || '').slice(0, 24), sid, ver: m.ver, hid: !!m.hid, ph: m.ph || null, ui: m.ui || was.ui, ans: m.ans || {}, sub: m.sub || {}, gm: m.gm || {}, joined: m.joined, view: m.view, vid: m.vid, tr: m.tr || [], at: Date.now() };
+      AT[sid] = Date.now(); delete T.gone[sid]; if (!T.order.includes(sid)) T.order.push(sid); numFor(sid); settle(); clearTimeout(rsT); rsT = setTimeout(() => save('RS', RS), 300);
+      if (sid === cur || cur === '*') newsFrom(sid, was, now); if (m3In(m.m3)) { save('T', T); push(120); }
       // transcripts travel only when switched on, and are re-sent if the student lost them
-      const missing = Object.keys(T.tr).filter(k => T.tr[k] && !R.tr.includes(k));
+      const missing = Object.keys(T.tr).filter(k => T.tr[k] && !now.tr.includes(k));
       if (missing.length && Date.now() - lastTrSent > 3000) { lastTrSent = Date.now(); const tr = {}; missing.forEach(k => tr[k] = UNIT.transcripts[stageById(k).transcriptPart]); sendMsg({ type: 'tr', tr }); }
-      const gmMoved = hadGm !== JSON.stringify(R.gm), gmNews = gmMoved && gmRecord();
+      const gmMoved = hadGm !== JSON.stringify(now.gm), gmNews = gmMoved && as(sid, gmRecord);
       if (gmMoved || gap) push(0);      // the verdict goes back at once; a student who comes back gets the present task at once
-      if (hadSub !== JSON.stringify(R.sub) || gmNews) { push(); paint(); } else fillAll();
+      if (hadSub !== JSON.stringify(now.sub) || gmNews || listed !== roster().length || hadName !== nameOf(sid)) { push(); paint(); } else fillAll();
       paintStatus();
     }
+    if (ROLE === 'teacher' && m.type === 'c') {
+      const news = !boardOn(); boardAt = Date.now(); if (news) { push(0); paintStatus(); } barFill();
+      if (m.cmd === 'go' && m.id !== cmdAt) { cmdAt = m.id; boardGo(m.d > 0 ? 1 : -1); }
+      if (m.cmd === 'm3' && m3In(m.m3, true)) { save('T', T); push(120); fillAll(); }
+    }
+    if (BOARD && m.type === 'b') { boardIn(m); return; }
     if (ROLE === 'student' && m.type === 'tr') { Object.assign(G.tr, m.tr); paint(); }
     if (ROLE === 'student' && m.type === 't') {
 if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to three times, twenty seconds apart
@@ -241,16 +485,21 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
         if (u.n < 3 && Date.now() - u.at > 20000) { let kept = false; try { sessionStorage.setItem('gcu:upd', JSON.stringify({ v: m.ver, n: u.n + 1, at: Date.now() })); kept = true; } catch (e) { } if (kept) { location.replace(location.pathname + '?u=' + m.ver + '-' + (u.n + 1) + location.hash); return; } }
       }
       const before = sig();
-      const tr = G.tr; G = m; G.tr = {}; (m.trOn || []).forEach(k => { if (tr[k]) G.tr[k] = tr[k]; });
+      const tr = G.tr; G = mine(m, S.sid); m3In(G.m3); cdIn(G.cd); G.tr = {}; (m.trOn || []).forEach(k => { if (tr[k]) G.tr[k] = tr[k]; });
       const back = Date.now() - gAt > 5000; gAt = Date.now(); if (back) push(0);
       let wiped = false;
-      if (G.wipe && G.wipe !== S.wipeSeen) { S.wipeSeen = G.wipe; S.ans = {}; S.sub = {}; S.seen = {}; S.gm = {}; save('S', S); wiped = true; const ap = $('#app'); if (ap) ap.innerHTML = ''; push(); }
+      if (G.wipe && G.wipe !== S.wipeSeen) { S.wipeSeen = G.wipe; S.xw = {}; S.ans = {}; S.sub = {}; S.seen = {}; S.gm = {}; S.m3 = {}; m3In(G.m3); save('S', S); wiped = true; const ap = $('#app'); if (ap) ap.innerHTML = ''; push(); }
       // "Resume task" on the teacher's side unlocks a submitted task
       for (const [id, n] of Object.entries(G.reopen || {})) if ((S.seen[id] || 0) < n) { S.seen[id] = n; S.sub[id] = false; save('S', S); push(); }
       if (G.focus && G.focus !== S.focusSeen) { S.focusSeen = G.focus; save('S', S); flash(); }
       if (wiped || before !== sig()) paint(); else fillAll();
       paintStatus();
     }
+  }
+  function boardIn(m) {
+    const before = sig() + JSON.stringify(BSH), t = m.t; if (t.wipe && t.wipe !== B.wipe) { B.ans = {}; B.wipe = t.wipe; save('B', B); }
+    if (t.wipe !== (G.wipe || 0)) S.m3 = {}; G = t; m3In(t.m3); G.tr = m.tr || {}; G.video = { ...t.video, own: true, free: false }; gAt = Date.now(); BSH.sid = !!m.s; BSH.key = m.key; S.ans = m.s ? m.s.ans : B.ans; S.sub = m.s ? m.s.sub : {};
+    if (before !== sig() + JSON.stringify(BSH)) paint(); else fillAll(); paintStatus();
   }
   const sig = () => ROLE === 'student'
     ? JSON.stringify([G.stage, G.ended, G.keys, G.marks, Object.keys(G.tr), G.ww, S.joined, S.sub, Object.keys(G.rules || {}), (G.video || {}).free, (G.video || {}).part, (G.video || {}).own])
@@ -389,7 +638,7 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
   const moveOn = () => MIRROR ? MV.mov : !CALM.matches || localStorage.getItem('gcu:move') === '1';
   const calmSet = () => document.documentElement.classList.toggle('calm', !moveOn());
   calmSet();
-  // W: how the round stands, so that the picture can grow with it (a lantern, a star, a balloon, a lit window for each right answer)
+  // W: how the round stands, so that the picture can grow with it (a lamp, a star, a balloon, a lit window for each right answer)
   let W = { id: '', n: 12, ok: 0, at: 0, q: 0, pts: 100, ph: '', phAt: 0, ms: 1 };
   function worldSet(id, D, s, grow) {
     const ok = grow || W.id !== id ? D.got : W.ok, was = W;
@@ -402,16 +651,35 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
   const layer = {};      // still parts of a picture are drawn once and kept
   const kept = (key, w, h, draw) => { const k = key + Math.round(w) + 'x' + Math.round(h); if (layer[key] && layer[key].k === k) return layer[key].cv; const cv = document.createElement('canvas'), d = Math.min(2, window.devicePixelRatio || 1); cv.width = Math.round(w * d); cv.height = Math.round(h * d); const c = cv.getContext('2d'); c.scale(d, d); draw(c); layer[key] = { k, cv }; return cv; };
 
-  ANIM.fxlibrary = (c, w, h, t) => {      // golden dust in the lamp light; a lantern lights up for every right answer
+  /* The lamps of the library: hanging brass lamps made in 3D (tools/lamps-library.py), the twins of the two table lamps in the picture. One lamp for each question, lit by a right answer.
+     looks/lamps-library.webp: left unlit, right lit, 220 px each; the shade is 206 px wide, its chain repeats every 33 px. The lamps hang in the free strip above the question, never behind words. */
+  let lampImg = null; const lampAt = { k: '', top: 0, from: 0, t: 0 };
+  function lampRoom(c, w, h) {
+    const k = Math.round(w) + 'x' + Math.round(h), cv = c.canvas, gm = cv.parentElement, q = gm && !gm.classList.contains('ph') ? gm.querySelector('.gq .gdef,.gband,.gmatch') : null, now = Date.now();
+    if (q && (lampAt.k !== k || now - lampAt.t > 300)) {
+      const r = cv.getBoundingClientRect(), f = h / (r.height || 1), low = [...gm.querySelectorAll('.gmh,.gmi')].reduce((m, e) => { const b = e.getBoundingClientRect(); return b.height > 4 ? Math.max(m, b.bottom) : m; }, r.top);
+      Object.assign(lampAt, { k, t: now, top: (q.getBoundingClientRect().top - r.top) * f, from: (low - r.top) * f });
+    }
+    return lampAt.k === k && lampAt.top ? lampAt : { top: h * .3, from: h * .07 };
+  }
+  ANIM.fxlibrary = (c, w, h, t) => {      // golden dust in the lamp light; a lamp lights up for every right answer
     c.clearRect(0, 0, w, h); const wide = w >= 620;
-    for (let i = 0; i < W.n; i++) {
-      const x = slot(i, W.n, w) + Math.sin(t * .6 + i) * 2, y = h * (.07 + .2 * Math.abs(Math.sin(i * 2.4 + .7))) + 26, r = Math.min(wide ? 15 : 9, w / W.n * .32), g = grown(i), fl = .85 + .15 * Math.sin(t * 9 + i * 3);
-      c.strokeStyle = 'rgba(200,160,80,.55)'; c.lineWidth = 1; c.beginPath(); c.moveTo(x, 0); c.lineTo(x, y - r * 1.5); c.stroke();
-      if (g) { c.globalCompositeOperation = 'lighter'; glow(c, x, y, r * (4.4 + 3.5 * Math.sin(Math.PI * clamp01(ago(W.at) / 1.4)) * (i >= W.was ? 1 : 0)) * fl, '255,190,90', .55 * g); c.globalCompositeOperation = 'source-over'; }
-      c.fillStyle = g ? 'rgba(255,214,130,' + (.25 + .6 * g) + ')' : 'rgba(30,45,38,.75)'; c.strokeStyle = '#B98A3A'; c.lineWidth = Math.max(1.2, r * .16);
-      c.beginPath(); c.moveTo(x - r * .55, y - r); c.lineTo(x + r * .55, y - r); c.lineTo(x + r * .8, y + r); c.lineTo(x - r * .8, y + r); c.closePath(); c.fill(); c.stroke();
-      c.fillStyle = '#B98A3A'; c.beginPath(); c.moveTo(x - r * .75, y - r); c.lineTo(x, y - r * 1.65); c.lineTo(x + r * .75, y - r); c.fill(); c.fillRect(x - r, y + r, r * 2, r * .3);
-      if (g) { c.fillStyle = '#FFF6D0'; c.beginPath(); c.ellipse(x, y + r * .15, r * .2, r * .5 * fl * g, 0, 0, TAU); c.fill(); } else { c.fillStyle = 'rgba(240,226,190,.5)'; c.fillRect(x - r * .14, y + r * .3, r * .28, r * .65); }
+    if (!lampImg) { lampImg = new Image(); lampImg.src = 'looks/lamps-library.webp'; }
+    const im = lampImg, room = lampRoom(c, w, h), sp = w * (wide ? .6 : .86) / W.n, free = room.top - room.from - (wide ? 14 : 6), two = free > sp * 1.5;
+    if (im.complete && im.naturalWidth) for (let pass = 0; pass < 2; pass++) for (let i = 0; i < W.n; i++) {
+      const near = i % 2; if (near !== pass) continue;      // every second lamp hangs further back: smaller, higher and drawn first
+      const s = two ? Math.min(104, sp * (near ? 1.32 : 1.08)) : Math.min(sp * .9, Math.max(16, free * 1.2)), z = s / 206, tall = 146 * z, slack = Math.max(0, free - tall);
+      const x = slot(i, W.n, w), y = room.top - (wide ? 14 : 6) - tall - (two ? slack * (near ? .3 * Math.abs(Math.sin(i * 1.9 + .4)) : .52 + .4 * Math.abs(Math.sin(i * 2.3 + 1))) : slack * .3 * (near ? 0 : 1)), g = grown(i), fl = .96 + .04 * Math.sin(t * 5 + i * 3);
+      c.save(); c.translate(x, 0); c.rotate(Math.sin(t * .55 + i * 1.7) * .006); c.imageSmoothingQuality = 'high';
+      const lamp = off => { c.drawImage(im, off, 189, 220, 171, -110 * z, y - z, 220 * z, 171 * z); for (let u = y; u > -33 * z; u -= 33 * z) c.drawImage(im, off + 85, 157, 50, 33, -25 * z, u - 33 * z, 50 * z, 33 * z + .4); };
+      c.globalAlpha = 1; lamp(0);
+      if (g) {
+        c.globalAlpha = g; lamp(220); c.globalAlpha = 1; c.globalCompositeOperation = 'lighter';
+        const by = y + 128 * z, up = i >= W.was ? Math.sin(Math.PI * clamp01(ago(W.at) / 1.4)) : 0;
+        glow(c, 0, by, s * (.95 + .9 * up) * fl, '255,176,84', .42 * g); glow(c, 0, by, s * .3 * fl, '255,226,170', .7 * g);
+        c.globalCompositeOperation = 'source-over';
+      }
+      c.restore();
     }
     c.globalCompositeOperation = 'lighter';
     const m = W.ph && W.ph !== 'lock' ? 60 : 34;
@@ -494,11 +762,12 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
     }), 0, 0, w, h);
     const hot = W.ph === 'open' || W.ph === 'end'; for (let i = 0; i < (hot ? 34 : 0); i++) { const x = (i * .618 % 1) * w + 16 * Math.sin(t * .4 + i), y = h - drift(i, t, (hot ? 46 : 11) + i % 5 * 5, h + 60) + 30; c.fillStyle = i % 4 === 1 || i % 4 === 2 ? 'rgba(255,120,130,' + (hot ? .5 : .2) + ')' : 'rgba(255,232,180,' + (hot ? .45 : .17) + ')'; suit(c, i % 4, x, y, .7 + i % 3 * .35, Math.sin(t * .7 + i) * .5); }
   };
-  ANIM.fxcover = (c, w, h, t) => {       // slow motes of gold and turquoise light
+  ANIM.fxcover = (c, w, h, t) => {       // slow motes of light: gold and turquoise, or the colours and the number that suit the cover's photo
+    const mo = (coverStage() || {}).motes, rgb = mo && mo.colors.map(x => [1, 3, 5].map(k => parseInt(x.slice(k, k + 2), 16)).join() + ',');
     c.clearRect(0, 0, w, h); c.globalCompositeOperation = 'lighter';
-    for (let i = 0; i < 44; i++) {
-      const x = drift(i, t, 5 + i % 5 * 3, w + 40) - 20, y = h - drift(i * 7 + 3, t, 3 + i % 4 * 2.5, h + 40) + 20, r = 1.2 + (i % 4) * .8, al = .18 + .5 * Math.pow(Math.abs(Math.sin(t * (.4 + i % 5 * .13) + i * 1.9)), 2);
-      const g = c.createRadialGradient(x, y, 0, x, y, r * 4); g.addColorStop(0, (i % 3 ? 'rgba(255,214,130,' : 'rgba(140,235,240,') + al + ')'); g.addColorStop(1, 'rgba(255,255,255,0)'); c.fillStyle = g; c.beginPath(); c.arc(x, y, r * 4, 0, TAU); c.fill();
+    for (let i = 0; i < (mo && mo.n || 44); i++) {
+      const x = drift(i, t, 5 + i % 5 * 3, w + 40) - 20, y = h - drift(i * 7 + 3, t, 3 + i % 4 * 2.5, h + 40) + 20, r = (1.2 + (i % 4) * .8) * (mo && mo.size || 1), al = (mo ? .3 : .18) + .5 * Math.pow(Math.abs(Math.sin(t * (.4 + i % 5 * .13) + i * 1.9)), 2);
+      const g = c.createRadialGradient(x, y, 0, x, y, r * 4); g.addColorStop(0, 'rgba(' + (rgb ? rgb[i % rgb.length] : i % 3 ? '255,214,130,' : '140,235,240,') + al + ')'); g.addColorStop(1, rgb ? 'rgba(' + rgb[i % rgb.length] + '0)' : 'rgba(255,255,255,0)'); c.fillStyle = g; c.beginPath(); c.arc(x, y, r * 4, 0, TAU); c.fill();
     }
     c.globalCompositeOperation = 'source-over';
   };
@@ -536,8 +805,14 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
     return '<span class="g"><b class="n">' + esc(n) + '</b><input data-f="' + esc(n) + '" class="' + (wide ? 'wide' : '') + '" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"' + (mode !== 'student' ? ' readonly tabindex="-1"' : '') + '><span class="key" data-k="' + esc(n) + '"></span></span>';
   }
   const exHtml = (n, w) => '<span class="g ex"><b class="n">' + esc(n) + '</b><span class="exw">' + esc(w) + '</span></span>';
+  /* A comma (or a full stop, a closing bracket, a quotation mark) never starts a line: whatever touches a gap stays on the gap's line.
+     Every sentence with a gap goes through glue(): textWithGaps for {5}, oneGap for ___ */
+  const PRE = '((?:&quot;|&#39;|[(\\[\u201c\u2018\u201e$\u00a3\u20ac])*)', POST = '((?:&quot;|&#39;|[.,;:!?)\\]\u201d\u2019%\u2026\u2013\u2014-])*)';
+  const glue = (a, gap, b) => a || b ? '<span class="nb">' + a + gap + b + '</span>' : gap;
+  const snug = s => s.replace(/(___|\})[ \u00a0]+(?=[,;:!?)]|\.(?!\.))/g, '$1');      // and no space between a gap and its comma or full stop
+  const oneGap = (html, gap) => snug(html).replace(new RegExp(PRE + '___' + POST), (m, a, b) => glue(a, gap, b));
   function textWithGaps(text, mode, gapFn) {
-    return esc(text).replace(/\{(\d+)(?::([^}]*))?\}/g, (m, n, w) => w ? exHtml(n, w) : gapFn(n));
+    return snug(esc(text)).replace(new RegExp(PRE + '\\{(\\d+)(?::([^}]*))?\\}' + POST, 'g'), (m, a, n, w, b) => glue(a, w ? exHtml(n, w) : gapFn(n), b));
   }
   const RATE = ['Not yet', 'With help', 'Mostly', 'Easily'], CAN = ['not yet', 'with help', 'well'];
   const rich = t => esc(t).replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>');
@@ -546,19 +821,30 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
   function bodyHtml(st, mode) {
     let h = '';
     if (st.type === 'lead') {
-      h += st.items.map(it => '<div class="lead-item"><label>' + esc(it.label) + '</label>' + (it.long
-        ? '<textarea data-f="' + it.id + '" rows="3"' + (mode !== 'student' ? ' readonly' : '') + '></textarea>'
-        : '<input data-f="' + it.id + '" class="mid" autocomplete="off"' + (mode !== 'student' ? ' readonly' : '') + '><span class="key" data-k="' + it.id + '"></span>') + '</div>').join('');
+      // an item: a short answer, a tall box (long), bullet points to speak from (bullets), ideas to put in order of priority (rank: no right order,
+      // no marks) and questions to talk about without a box (ask)
+      h += st.items.map(it => '<div class="lead-item">' + (it.rank || !it.id ? '<p class="llab">' + esc(it.label) + '</p>' : '<label>' + esc(it.label) + '</label>') + (it.hint ? '<p class="lhint">' + esc(it.hint) + '</p>' : '') + (it.rank
+        ? '<ol class="ord">' + it.rank.map((x, i) => '<li><button type="button" class="ordb" data-rk="' + it.id + '" data-i="' + (i + 1) + '"' + (mode !== 'student' ? ' disabled' : '') + '><b class="ordn"></b><span>' + esc(x) + '</span></button></li>').join('') + '</ol>'
+        : !it.id ? '' : it.long || it.bullets
+        ? '<textarea data-f="' + it.id + '" rows="' + (it.bullets ? 5 : 3) + '"' + (it.bullets ? ' data-bul' + (mode === 'student' ? ' placeholder="\u2022 a few key words on each line"' : '') : '') + (mode !== 'student' ? ' readonly' : '') + '></textarea>'
+        : '<input data-f="' + it.id + '" class="mid" autocomplete="off"' + (mode !== 'student' ? ' readonly' : '') + '><span class="key" data-k="' + it.id + '"></span>') + (it.ask ? '<ul class="lask">' + it.ask.map(x => '<li>' + esc(x) + '</li>').join('') + '</ul>' : '') + '</div>').join('');
     }
     if (st.type === 'gaps' && st.layout === 'list') {
       h += '<ol class="lines">' + st.lines.map(line => {
         const m = line.match(/^\{(\d+)(?::([^}]*))?\}\s*(.*)$/), n = m[1], ex = m[2];
-        return '<li class="' + (ex ? 'exline' : '') + '"><b class="n">' + n + '</b><span>' + esc(m[3]).replace('___', ex ? '<span class="exw">' + esc(ex) + '</span>' : '<input data-f="' + n + '" class="mid" autocomplete="off" autocapitalize="off" spellcheck="false"' + (mode !== 'student' ? ' readonly tabindex="-1"' : '') + '><span class="key" data-k="' + n + '"></span>') + '</span>' + (!ex && st.choices && st.choices[n] ? '<div class="chips">' + st.choices[n].map((w, i) => '<button type="button" class="opt" data-pick="' + n + '" data-w="' + esc(w) + '"><i>' + 'ABC'[i] + '</i> ' + esc(w) + '</button>').join('') + '</div>' : '') + '</li>';
+        return '<li class="' + (ex ? 'exline' : '') + '"><b class="n">' + n + '</b><span>' + oneGap(esc(m[3]), ex ? '<span class="exw">' + esc(ex) + '</span>' : '<input data-f="' + n + '" class="mid" autocomplete="off" autocapitalize="off" spellcheck="false"' + (mode !== 'student' ? ' readonly tabindex="-1"' : '') + '><span class="key" data-k="' + n + '"></span>') + '</span>' + (!ex && st.choices && st.choices[n] ? '<div class="chips">' + st.choices[n].map((w, i) => '<button type="button" class="opt" data-pick="' + n + '" data-w="' + esc(w) + '"><i>' + 'ABC'[i] + '</i> ' + esc(w) + '</button>').join('') + '</div>' : '') + '</li>';
       }).join('') + '</ol>';
     }
-    if (st.type === 'gaps' && st.layout === 'text') h += '<p class="txt">' + textWithGaps(st.text, mode, n => gapHtml(n, mode)) + '</p>';
+    if (st.type === 'gaps' && st.layout === 'text' && !st.passage) h += '<p class="txt">' + textWithGaps(st.text, mode, n => gapHtml(n, mode)) + '</p>';
+    if (st.type === 'bank') {      // a text with gaps and one list of letters for all of them (sentence parts, headings, missing sentences)
+      const it = L => st.bank.find(b => b[0] === L);
+      h += '<div class="duo bank"><p class="txt">' + textWithGaps(st.text, mode, n => '<span class="g"><b class="n">' + n + '</b><span class="bgap" data-bg="' + n + '"' + (mode === 'student' ? ' role="button" tabindex="0" aria-label="Gap ' + n + '"' : '') + '></span><span class="key" data-kb="' + n + '"></span></span>') + '</p><div class="blist"><p class="bhint">' + (mode === 'student' ? 'Tap a gap, then choose a letter.' : 'The letters') + '<button type="button" class="bclose" data-bclose aria-label="Close the list">\u2715</button></p>' +
+        st.bank.map(([L, w]) => '<button type="button" class="opt" data-bl="' + L + '"' + (mode === 'student' ? '' : ' disabled') + '><i>' + L + '</i> <span>' + esc(w) + '</span></button>').join('') + '</div></div>';
+    }
+    if (st.type === 'two') h += '<ol class="lines two">' + st.items.map(it => { let k = 0; return '<li class="' + (it.ex ? 'exline' : '') + '"><b class="n">' + it.id + '</b><span>' + snug(esc(it.text)).replace(new RegExp(PRE + '\\{([^}]*)\\}' + POST, 'g'), (m, pre, w, post) => glue(pre, w ? '<span class="exw">' + w + '</span>' : '<input data-f="' + it.id + 'abc'[k++] + '" class="mid" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"' + (mode !== 'student' ? ' readonly tabindex="-1"' : '') + '>', post)) + (it.ex ? '' : ' <span class="key" data-k="' + it.id + '"></span>') + '</span></li>'; }).join('') + '</ol>';
+    if (st.type === 'lines') h += '<ol class="lines xw">' + st.items.map(it => '<li class="' + (it.ex ? 'exline' : '') + '"' + (it.ex ? '' : ' data-xl="' + it.id + '"') + '><b class="n">' + esc(it.id) + '</b><span>' + (it.ex ? esc(it.text) + (it.ans ? ' <span class="exw">' + (it.ans === '\u2713' ? '\u2713 Correct' : '\u2717 Incorrect: ' + esc(it.ans)) + '</span>' : '') : it.words.map(([a, w, z]) => '<span class="nb">' + esc(a) + '<button type="button" class="wd" data-f="' + it.id + '" data-v="' + esc(w) + '">' + esc(w) + '</button>' + esc(z) + '</span>').join(' ') + ' <span class="xb"><button type="button" class="xbt" data-f="' + it.id + '" data-v="\u2713">\u2713 Correct</button><button type="button" class="xbt" data-x="' + it.id + '" data-v="\u2717">\u2717 Incorrect</button><span class="xsay" hidden></span></span> <span class="key" data-k="' + it.id + '"></span>') + '</span></li>').join('') + '</ol>';
     if (st.type === 'mcq') {
-      h += '<p class="txt">' + textWithGaps(st.text, mode, n => '<span class="g"><b class="n">' + n + '</b><span class="pick" data-show="' + n + '">&nbsp;</span>' + (n === '0' ? '' : '<span class="key" data-kw="' + n + '"></span>') + '</span>') + '</p>' + (mode === 'student' ? '<p class="pophint">Click a gap to see its four options.</p>' : '') + '<div class="opts' + (mode === 'student' ? ' pop' : '') + '">';
+      h += '<p class="txt">' + textWithGaps(st.text, mode, n => '<span class="g"><b class="n">' + n + '</b><span class="pick" data-show="' + n + '">&nbsp;</span>' + (n === '0' ? '' : '<span class="key" data-kw="' + n + '"></span>') + '</span>') + '</p>' + '<p class="pophint">' + (mode === 'teacher' ? 'Click a gap to see its four options, then an option to see if it is right.' : 'Click a gap to see its four options.') + '</p>' + '<div class="opts' + (mode === 'student' ? ' pop' : ' tlist') + '">';
       for (const [n, opts] of Object.entries(st.options)) {
         h += '<div class="optrow' + (n === '0' ? ' exline' : '') + '" data-row="' + n + '"><b class="n">' + n + '</b>' + opts.map((o, i) => {
           const L = 'ABCD'[i];
@@ -568,9 +854,9 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
       h += '</div>';
     }
     if (st.type === 'kwt') {
-      h += '<ol class="kwt">' + st.items.map(it => '<li class="' + (it.example ? 'exline' : '') + '"><b class="n">' + it.id + '</b><div><p>' + esc(it.first) + '</p><p><span class="cap">' + esc(it.word) + '</span></p><p class="second">' + esc(it.before) + ' ' +
-        (it.example ? '<span class="exw">' + esc(it.example) + '</span>' : '<input data-f="' + it.id + '" class="wide" autocomplete="off" autocapitalize="off" spellcheck="false"' + (mode !== 'student' ? ' readonly tabindex="-1"' : '') + '><span class="key" data-k="' + it.id + '"></span>') +
-        ' ' + esc(it.after) + (mode === 'teacher' && !it.example ? ' <span class="adj" data-adj="' + it.id + '"><button type="button" data-d="-1" title="one mark less">−</button><b></b><button type="button" data-d="1" title="one mark more">+</button></span>' : '') + '</p></div></li>').join('') + '</ol>';
+      h += '<ol class="kwt">' + st.items.map(it => '<li class="' + (it.example ? 'exline' : '') + '"><b class="n">' + it.id + '</b><div><p>' + esc(it.first) + '</p><p><span class="cap">' + esc(it.word) + '</span></p><p class="second">' + esc(it.before) + ' ' + ((a, gap) => { const m = a.match(new RegExp('^\\s*(?=[.,;:!?)\u2026])' + POST + '(.*)$', 's')); return m ? glue('', gap, m[1]) + m[2] : gap + ' ' + a; })(esc(it.after),
+        it.example ? '<span class="exw">' + esc(it.example) + '</span>' : '<input data-f="' + it.id + '" class="wide" autocomplete="off" autocapitalize="off" spellcheck="false"' + (mode !== 'student' ? ' readonly tabindex="-1"' : '') + '><span class="key" data-k="' + it.id + '"></span>') +
+        (mode === 'teacher' && !it.example ? ' <span class="adj" data-adj="' + it.id + '"><button type="button" data-d="-1" title="one mark less">−</button><b></b><button type="button" data-d="1" title="one mark more">+</button></span>' : '') + '</p></div></li>').join('') + '</ol>';
     }
     if (st.type === 'claims') {
       h += '<ol class="claims">' + st.items.map(it => '<li><p>' + esc(it.text) + '</p><div class="side"><button type="button" class="opt" data-f="' + it.id + 'c" data-v="yes">Convinced</button><button type="button" class="opt" data-f="' + it.id + 'c" data-v="no">Not convinced</button></div><input data-f="' + it.id + 'r" class="full" placeholder="Because …" autocomplete="off"' + (mode !== 'student' ? ' readonly' : '') + '></li>').join('') + '</ol>';
@@ -586,11 +872,14 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
         (st.type === 'check' ? '<p class="was" data-was="' + g.id + '"></p>' + (mode === 'teacher' ? '<p class="crit"><span>Your view:</span> ' + CAN.map((c, k) => '<button type="button" class="cbtn" data-crit="' + g.id + '" data-c="' + k + '">' + c + '</button>').join('') + '</p>' : '') : '') + '</li>').join('') + '</ol>';
     }
     if (st.type === 'focus') h += '<ul class="exs">' + st.examples.map(x => '<li>' + rich(x) + '</li>').join('') + '</ul>';
+    if (st.passage) h += '<div class="duo read"><div class="txt pass">' + esc(st.passage) + '</div><div class="rq">';
+    if (st.passage && st.type === 'gaps') h += '<p class="txt">' + textWithGaps(st.text, mode, n => gapHtml(n, mode)) + '</p>';      // a summary of the text beside it
     if (st.type === 'choice' || st.type === 'focus') {
-      h += '<ol class="qs">' + st.items.map(it => '<li><p><b class="n">' + it.id + '</b> <span>' + esc(it.q) + '</span></p><div class="qopts' + (it.options.every(o => o.length < 22) ? ' short' : '') + '">' + it.options.map((o, i) =>
-        '<button type="button" class="opt" data-f="' + it.id + '" data-v="' + 'ABCD'[i] + '"' + dis + '><i>' + 'ABCD'[i] + '</i> <span>' + esc(o) + '</span></button>').join('') + '</div></li>').join('') + '</ol>';
+      h += '<ol class="qs">' + (st.example ? '<li class="exline"><p><b class="n">0</b> <span>' + esc(st.example.q) + '</span></p><p class="exa"><span class="exw">' + esc(st.example.a) + '</span></p></li>' : '') + st.items.map(it => '<li><p><b class="n">' + it.id + '</b> <span>' + esc(it.q) + '</span></p><div class="qopts' + (it.options.every(o => o.length < 22) ? ' short' : '') + '">' + it.options.map((o, i) =>
+        '<button type="button" class="opt" data-f="' + it.id + '" data-v="' + 'ABCD'[i] + '"' + dis + '><i>' + (st.letters || 'ABCD')[i] + '</i> <span>' + esc(o) + '</span></button>').join('') + '</div></li>').join('') + '</ol>';
       if (st.type === 'focus') h += '<div data-rule></div>';
     }
+    if (st.passage) h += '</div></div>' + (mode === 'student' ? '<button type="button" class="btn pri jump" data-jump>Text \u21C5 ' + (st.type === 'gaps' ? 'Summary' : 'Statements') + '</button>' : '');
     if (st.type === 'order') h += '<ol class="ord">' + st.items.map(it => '<li><button type="button" class="ordb" data-ord="' + it.id + '"' + dis + '><b class="ordn" data-on="' + it.id + '"></b><span>' + esc(it.text) + '</span></button><span class="key" data-k="' + it.id + '"></span></li>').join('') + '</ol>';
     if (st.type === 'task') {
       h += '<div class="task"><div class="tleft">';
@@ -604,51 +893,78 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
       if (mode === 'teacher') h += '<div class="critbox"><h3>What you heard (only you see this)</h3>' + st.criteria.map((c, i) => '<p class="crit"><span>' + esc(c) + '</span> ' + CAN.map((x, k) => '<button type="button" class="cbtn" data-crit="' + i + '" data-c="' + k + '">' + x + '</button>').join('') + '</p>').join('') + '</div>';
     }
     if (st.type === 'check') h += fieldsHtml(st, ro) + (st.homework ? '<div class="home"><h3>Homework</h3><p>' + esc(st.homework) + '</p></div>' : '');
+    if (st.type === 'cards') h += '<div data-cards></div>';
+    if (st.type === 'model') h += '<div data-m3></div>' + (st.ask ? '<ul class="lask m3ask">' + st.ask.map(x => '<li>' + rich(x) + '</li>').join('') + '</ul>' : '') + fieldsHtml(st, ro);
     if (isGame(st)) h += '<div data-gm></div><div data-ww></div>';
     return h;
   }
   const coverStage = () => UNIT.stages.find(x => x.type === 'cover');
   function coverHtml(cv, extra) {       // the front cover of the Unit: painted picture, moving light, the title set by the page
-    return '<div class="cvr">' + (cv.img ? '<div class="cvimg" style="background-image:url(\'' + esc(cv.img) + '\')"></div>' : '') + '<canvas class="cvfx" data-art="' + esc(ANIM[cv.fx] ? cv.fx : 'fxcover') + '" aria-hidden="true"></canvas>' +
-      '<div class="cvtxt"><p class="cvk">' + (UNIT.sample ? 'Sample lesson \u00b7 ' : '') + esc(UNIT.level) + ' \u00b7 ' + UNIT.minutes + ' minutes</p><h1>' + esc(UNIT.title) + '</h1><p class="cvs">' + esc(UNIT.subtitle) + '</p>' + (extra || '') + '</div>' + (ICON ? '<img class="cvlogo" src="' + ICON + '" alt="">' : '') + '</div>';
+    return '<div class="cvr' + (cv.credit ? ' cvphoto' : '') + '">' + (cv.img ? '<div class="cvimg" style="background-image:url(\'' + esc(cv.img) + '\')"></div>' : '') + '<canvas class="cvfx" data-art="' + esc(ANIM[cv.fx] ? cv.fx : 'fxcover') + '" aria-hidden="true"></canvas>' +
+      '<div class="cvtxt"><p class="cvk">' + (UNIT.sample ? 'Sample lesson \u00b7 ' : '') + esc(UNIT.level) + ' \u00b7 ' + UNIT.minutes + ' minutes</p><h1>' + esc(UNIT.title) + '</h1><p class="cvs">' + esc(UNIT.subtitle) + '</p>' + (extra || '') + '</div>' + (ICON ? '<img class="cvlogo" src="' + ICON + '" alt="">' : '') +
+      (cv.credit ? '<p class="cvcr">' + esc(cv.credit) + ' <a target="_blank" rel="noopener" href="' + esc(cv.source) + '">' + esc(cv.sourceName) + '</a>, ' + (cv.licenceUrl ? '<a target="_blank" rel="noopener" href="' + esc(cv.licenceUrl) + '">' + esc(cv.licence) + '</a>' : esc(cv.licence)) + '</p>' : '') + '</div>';
+  }
+  // a short start before the task: a picture and a few questions to talk about. Everyone sees it
+  function leadHtml(st) {
+    const l = st.lead; if (!l) return '';
+    return '<div class="leadin">' + (l.img ? '<figure><button type="button" class="zoomb" data-zoom aria-label="Enlarge the picture">\u2922 Enlarge</button><img data-zoom src="' + esc(l.img) + '" alt="' + esc(l.alt || '') + '"><figcaption>' + esc(l.credit) + ' <a target="_blank" rel="noopener" href="' + esc(l.source) + '">' + esc(l.sourceName) + '</a>, ' + (l.licenceUrl ? '<a target="_blank" rel="noopener" href="' + esc(l.licenceUrl) + '">' + esc(l.licence) + '</a>' : esc(l.licence)) + '</figcaption></figure>' : '') +
+      '<div><h3>' + esc(l.title) + '</h3><ul>' + l.questions.map(q => '<li>' + esc(q) + '</li>').join('') + '</ul></div></div>';
   }
   function stageHtml(st, mode) {
     if (st.type === 'cover') return '<section class="stage cover" data-stage="' + st.id + '">' + coverHtml(st) + '<div class="foot" data-foot hidden></div><div data-tr hidden></div></section>';
-    return '<section class="stage" data-stage="' + st.id + '"><header class="sh"><div><p class="kick">' + esc(st.model || UNIT.title) + '</p><h2>' + esc(st.title) + '</h2><p class="instr">' + esc(st.instr || '') + '</p></div>' +
-      (st.art && ANIM[st.art] ? '<figure class="art"><canvas data-art="' + esc(st.art) + '" role="img" aria-label="' + esc(st.artCaption || '') + '"></canvas>' + (st.artCaption ? '<figcaption>' + esc(st.artCaption) + '</figcaption>' : '') + '</figure>' : '') + '</header><div class="body">' + bodyHtml(st, mode) + '</div><div class="foot" data-foot></div><div data-tr></div></section>';
+    return '<section class="stage" data-stage="' + st.id + '"><header class="sh"><div><p class="kick">' + numB(st) + esc(st.model || UNIT.title) + '</p><h2>' + esc(st.title) + '</h2><p class="instr">' + esc(st.instr || '') + '</p></div>' +
+      (st.art && ANIM[st.art] ? '<figure class="art"><canvas data-art="' + esc(st.art) + '" role="img" aria-label="' + esc(st.artCaption || '') + '"></canvas>' + (st.artCaption ? '<figcaption>' + esc(st.artCaption) + '</figcaption>' : '') + '</figure>' : '') + '</header>' + (st.audio ? '<div class="apl" data-apl><button type="button" class="btn pri big" data-play>\u25B6 Play audio</button><span></span></div>' : '') + leadHtml(st) + '<div class="body">' + bodyHtml(st, mode) + '</div><div class="foot" data-foot></div><div data-tr></div></section>';
   }
+  const tapping = () => MIRROR ? !!MV.tap : matchMedia('(pointer: coarse)').matches;      // "tap" on a phone or tablet, "click" on a computer
+  const rankOf = v => String(v || '').split(',').filter(Boolean);      // a ranking is kept as the numbers of the ideas, the most important first: "3,1,2"
   // put the answers, the marks and (when allowed) the key into a built stage
   function fill(root, st, mode, ans, marks, keys, locked) {
     if (!root) return;
     ans = ans || {};
     $$('input[data-f],textarea[data-f]', root).forEach(el => {
-      const f = el.dataset.f, v = ans[f] || '';
+      const f = el.dataset.f, v = ans[f] || '', mf = st.type === 'two' ? f.slice(0, -1) : f;
       if (!(mode === 'student' && document.activeElement === el) && el.value !== v) el.value = v;
       if (mode === 'student') el.readOnly = !!locked;
-      el.classList.toggle('ok', !!marks && marks.f[f] > 0); el.classList.toggle('no', !!marks && marks.f[f] === 0);
+      el.classList.toggle('ok', !!marks && marks.f[mf] > 0); el.classList.toggle('no', !!marks && marks.f[mf] === 0);
     });
     $$('button[data-f]', root).forEach(b => {
       const f = b.dataset.f; b.classList.toggle('sel', ans[f] === b.dataset.v);
       b.disabled = mode !== 'student' || !!locked;
       const isSel = ans[f] === b.dataset.v;
       b.classList.toggle('ok', !!marks && isSel && marks.f[f] > 0); b.classList.toggle('no', !!marks && isSel && marks.f[f] === 0);
-      b.classList.toggle('right', !!keys && keys[f] === b.dataset.v);
+      b.classList.toggle('right', !!keys && [].concat(keys[f])[0] === b.dataset.v);
     });
-    $$('[data-show]', root).forEach(sp => { const b = $('button[data-f="' + sp.dataset.show + '"].sel', root); sp.textContent = b ? b.dataset.w : '\u00a0'; const mk = marks ? marks.f[sp.dataset.show] : undefined; sp.classList.toggle('ok', mk > 0); sp.classList.toggle('no', mk === 0); });
+    $$('[data-show]', root).forEach(sp => { const b = $('button[data-f="' + sp.dataset.show + '"].sel', root); sp.textContent = b ? b.dataset.w : '\u00a0'; sp.classList.toggle('full', !!b); const mk = marks ? marks.f[sp.dataset.show] : undefined; sp.classList.toggle('ok', mk > 0); sp.classList.toggle('no', mk === 0); });
+    if (st.type === 'bank') {
+      const say = L => { const b = st.bank.find(x => x[0] === L); return b ? b[1] : ''; }, used = new Set([...Object.values(ans), (st.text.match(/\{0:([A-Z]):/) || [])[1]].filter(Boolean));
+      $$('[data-bg]', root).forEach(b => { const f = b.dataset.bg, L = ans[f] || '', want = L ? '<i>' + esc(L) + '</i> ' + esc(say(L)) : '&nbsp;'; if (b.dataset.on !== L || !b.innerHTML) { b.dataset.on = L; b.innerHTML = want; } b.classList.toggle('shut', mode !== 'student' || !!locked); b.classList.toggle('full', !!L); b.classList.toggle('ok', !!marks && marks.f[f] > 0); b.classList.toggle('no', !!marks && marks.f[f] === 0); });
+      $$('[data-bl]', root).forEach(b => { b.classList.toggle('used', used.has(b.dataset.bl)); b.disabled = mode !== 'student' || !!locked; });
+      $$('[data-kb]', root).forEach(k => { const v = keys && keys[k.dataset.kb], L = v && (Array.isArray(v) ? v[0] : v); k.textContent = L ? (marks && marks.f[k.dataset.kb] > 0 ? L : L + ' ' + say(L)) : ''; });
+      if (locked) $$('.bgap.on,.bank.open', root).forEach(x => x.classList.remove('on', 'open'));
+    }
     $$('.opts.pop', root).forEach(o => { const all = !!keys; o.classList.toggle('all', all); if (all) { $$('.optrow.open', o).forEach(r => r.classList.remove('open')); $$('.gapsp', root).forEach(x => x.remove()); } });
+    if (st.type === 'lines') $$('[data-xl]', root).forEach(li => {      // Correct = the tick; Incorrect opens the line, and the student picks the extra word
+      const id = li.dataset.xl, v = ans[id] || '', word = v && v !== '\u2713' ? v : '', xo = (mode === 'student' ? S.xw : mode === 'teacher' ? (R.ui || {}).xw : null) || {}, on = !!word || (!v && !!(xo[st.id] || {})[id]), bx = $('[data-x]', li), say = $('.xsay', li);
+      li.classList.toggle('xopen', on); bx.classList.toggle('sel', on);
+      // the choice "Incorrect" has its own mark: it can be right while the word is wrong. The student's page has no key until the task ends, so there only a full mark colours it
+      const kx = mode === 'teacher' ? (st.keys || {})[id] : (keys || {})[id], good = !marks || !on ? null : kx ? ![].concat(kx).includes('\u2713') : marks.f[id] > 0 ? true : null; bx.classList.toggle('ok', good === true); bx.classList.toggle('no', good === false);
+      bx.disabled = mode !== 'student' || !!locked; if (mode === 'student') $$('.wd', li).forEach(w => { w.disabled = !on || !!locked; });
+      const txt = word ? 'Extra word: ' + word : on && mode === 'teacher' ? 'word?' : on && !locked ? (tapping() ? 'Tap the extra word' : 'Click the extra word') : ''; say.hidden = !txt; say.classList.toggle('got', !!word); say.classList.toggle('ok', !!word && !!marks && marks.f[id] > 0); say.classList.toggle('no', !!word && !!marks && marks.f[id] === 0); if (say.textContent !== txt) say.textContent = txt;
+    });
     const optsOn = !!((ROLE === 'teacher' ? T.opts : G.opts) || {})[st.id];
     root.classList.toggle('withopts', optsOn);
     if (st.instrOpts) { const ins = $('.instr', root); if (ins) ins.textContent = optsOn ? st.instrOpts : st.instr; }
     $$('[data-pick]', root).forEach(b => { b.classList.toggle('sel', ans[b.dataset.pick] === b.dataset.w); b.disabled = !!locked; });
     if (optsOn && mode === 'student') $$('input[data-f]', root).forEach(el => { el.readOnly = true; });
     $$('[data-kw]', root).forEach(k => { const v = keys && keys[k.dataset.kw], L = v && (Array.isArray(v) ? v[0] : v), w = L && st.options && st.options[k.dataset.kw] && st.options[k.dataset.kw]['ABCD'.indexOf(L)]; k.textContent = w ? L + ' ' + w : ''; });
-    $$('[data-k]', root).forEach(k => { const v = keys && keys[k.dataset.k]; k.textContent = v ? (Array.isArray(v) ? v.join(' / ') : v) : ''; });
-    $$('[data-adj]', root).forEach(a => { $('b', a).textContent = marks ? marks.f[a.dataset.adj] + '/' + (st.marksEach || 1) : '–'; });
+    $$('[data-k]', root).forEach(k => { const v = keys && keys[k.dataset.k]; k.textContent = !v ? '' : st.type === 'lines' ? ([].concat(v)[0] === '\u2713' ? 'correct' : [].concat(v)[0]) : Array.isArray(v) ? v.join(' / ') : v; });
+    $$('[data-adj]', root).forEach(a => { $('b', a).textContent = marks && marks.f[a.dataset.adj] !== undefined ? marks.f[a.dataset.adj] + '/' + (st.marksEach || 1) : '–'; });
+    $$('[data-rk]', root).forEach(b => { const n = rankOf(ans[b.dataset.rk]).indexOf(b.dataset.i) + 1; b.disabled = mode !== 'student' || !!locked; $('.ordn', b).textContent = n || ''; b.classList.toggle('sel', n > 0); b.setAttribute('aria-pressed', n > 0); });
     $$('[data-ord]', root).forEach(b => { const f = b.dataset.ord, v = ans[f] || ''; b.disabled = mode !== 'student' || !!locked; $('.ordn', b).textContent = v; b.classList.toggle('sel', !!v); b.classList.toggle('ok', !!marks && marks.f[f] > 0); b.classList.toggle('no', !!marks && marks.f[f] === 0); });
     $$('[data-was]', root).forEach(p => { const gs = goalsStage(), a = gs && (((ROLE === 'teacher' ? R.ans : S.ans) || {})[gs.id] || {})[p.dataset.was]; p.textContent = a ? 'Before the lesson: ' + RATE[a - 1] : ''; });
     $$('[data-crit]', root).forEach(b => b.classList.toggle('sel', String(((T.crit || {})[st.id] || {})[b.dataset.crit]) === b.dataset.c));
     const rb = $('[data-rule]', root);
-    if (rb) { const rule = mode === 'teacher' ? st.rule : mode === 'preview' ? (T.ended[st.id] ? st.rule : null) : (G.rules || {})[st.id], want = rule ? mode + rule.length : ''; if (rb.dataset.on !== want) { rb.dataset.on = want; rb.innerHTML = rule ? '<div class="rule"><h3>The rules' + (mode === 'teacher' ? ' (the student sees them after End task)' : '') + '</h3><ul>' + rule.map(x => '<li>' + rich(x) + '</li>').join('') + '</ul></div>' : ''; } }
+    if (rb) { const rule = mode === 'teacher' ? st.rule : mode === 'preview' ? (T.ended[st.id] ? st.rule : null) : (G.rules || {})[st.id], want = rule ? mode + rule.length : ''; if (rb.dataset.on !== want) { rb.dataset.on = want; const ul = rule ? '<ul>' + rule.map(x => '<li>' + rich(x) + '</li>').join('') + '</ul>' : ''; rb.innerHTML = !rule ? '' : mode === 'teacher' ? '<details class="rule"><summary>The rules (the student sees them after End task)</summary>' + ul + '</details>' : '<div class="rule"><h3>The rules</h3>' + ul + '</div>'; } }
     const wc = $('[data-wc]', root); if (wc) wc.textContent = (String(ans.w || '').trim().match(/\S+/g) || []).length;
   }
 
@@ -657,16 +973,17 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
   const dock = document.createElement('div'); dock.className = 'vdock'; dock.innerHTML = '<div class="vtools" hidden></div><div class="vframe"><div id="ytp"></div><div class="vshield" hidden></div></div><div class="vbar"></div>';
   const segsOf = part => { const p = UNIT.video.parts[part]; return (ROLE === 'teacher' ? T.video.full : (G.video || {}).full) && p.full ? p.full : p.segments; };
   function ytLoad() {
-    if (ytWanted) return; ytWanted = true;
+    if (ytWanted || !UNIT.video.id) return; ytWanted = true;
     window.onYouTubeIframeAPIReady = () => {
-      // YouTube's script copies the whole page address into the player's address; our keys (after the #) leave it while the player is made
+      // YouTube's script copies the whole page address into the player's address ("forigin"). Our keys stand after the #, so they leave the
+      // address bar while the player is made, and come back straight after it (F5 and a copied link go on working)
       const h = location.hash, bar = x => history.replaceState(history.state, '', location.pathname + location.search + x);
       if (h) try { bar(''); } catch (e) { }
-      if (h && location.hash) return;
+      if (h && location.hash) return;      // the keys can't be hidden: better no video than keys sent out
       try { player = new YT.Player('ytp', {
         videoId: UNIT.video.id, width: '100%', height: '100%',
         playerVars: { controls: ROLE === 'teacher' ? 1 : 0, disablekb: ROLE === 'teacher' ? 0 : 1, rel: 0, playsinline: 1, modestbranding: 1, iv_load_policy: 3, fs: 0 },
-        events: { onReady: () => { ytReady = true; if (Q.get('mute')) player.mute(); }, onStateChange: () => { if (ROLE === 'teacher') videoTick(true); } }
+        events: { onReady: () => { ytReady = true; if (Q.get('mute') || PANEL) player.mute(); }, onStateChange: () => { if (ROLE === 'teacher') videoTick(true); } }
       }); } finally { if (h) bar(h); }
     };
     const s = document.createElement('script'); s.src = 'https://www.youtube.com/iframe_api'; document.head.appendChild(s);
@@ -723,7 +1040,7 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
   function blockedCheck() { clearTimeout(blockT); blockT = setTimeout(() => { if ((G.video || {}).playing && ps() !== 1 && ps() !== 3) { blocked = true; push(); } else if (blocked) { blocked = false; push(); } }, 2500); }
   setInterval(() => videoTick(false), 300);
   function studentVideoLine() {
-    if (!T.video.own) return 'Share this tab with sound in the call: the student watches your screen';
+    if (boardOn() || PANEL || !UNIT.video.id) return ''; if (!T.video.own) return 'Share this tab with sound in the call: the student watches your screen';
     if (!R.vid) return 'Student video: not loaded yet';
     if (R.vid.blocked) return 'Student video: waiting for the student to tap';
     return 'Student video: ' + ({ 1: 'playing', 2: 'paused', 3: 'loading', 0: 'ended', 5: 'ready', '-1': 'ready' }[R.vid.s] || 'ready') + ' · ' + mmss(R.vid.t);
@@ -744,6 +1061,7 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
     find: ['Find the match', 'Tap the expression that matches the definition. Three wrong answers end the game.'],
     match: ['Match up', 'Put each expression in the box beside its definition: tap an expression, then tap a box. Then press Send.'],
     wheel: ['Spin the wheel', 'Spin the wheel, then choose the expression that matches the definition.'],
+    maze: ['Dragon maze', 'Take the spaceman to the gate with the right answer, and don\u2019t get caught. Nothing moves until you do.'],
     roulette: ['Roulette', 'Spin the wheel. The ball picks a number: choose the expression that matches its clue.']
   };
   // casino looks (the roulette table) are for adult students only: a Unit switches them on with "casinoLooks": true in content.json
@@ -751,12 +1069,15 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
   // Win or lose is played with chips and stakes, so it is for adults only: "adult": true in the outline. Anything else (a child, a group with a
   // child, not known) switches it off. The chips have no value outside the game. The files are public: never put an age in them.
   const CARDS = UNIT.adult === true;
-  const fmtOk = f => !!GF[f] && (f !== 'roulette' || CASINO) && (f !== 'bet' || CARDS);
+  const fmtOk = f => !!GF[f] && (f !== 'roulette' || CASINO) && (f !== 'bet' || CARDS) && (f !== 'maze' || !!window.DragonMaze);
   const isWh = f => f === 'wheel' || f === 'roulette', isQ = f => f === 'quiz' || f === 'show' || f === 'bet', isShow = f => f === 'show' || f === 'bet';
-  const LOOKS = { daylight: 'Paper landscape', library: 'Magic library', night: 'Night sky', plain: 'Plain', studio: 'TV game show', comic: 'Retro comic', cards: 'Playing cards' };
-  const looksFor = fmt => (fmt === 'show' ? ['studio', 'comic'] : fmt === 'bet' ? ['cards'] : ['daylight', 'library', 'night', 'plain', 'studio', 'comic']).filter(k => k !== 'cards' || CARDS);
+  const LOOKS = { daylight: 'Paper landscape', library: 'Magic library', night: 'Night sky', plain: 'Plain', studio: 'TV game show', comic: 'Retro comic', cards: 'Playing cards', planet: 'Dragon planet (flat)', station: 'Space station (flat)', trip: 'A new look on every level', deck: 'Engine deck', round: 'Round station', liner: 'White liner', alien: 'Alien ship', core: 'Dragon core', gardens: 'A new garden on every level', ...((window.DragonMaze || {}).GARDENS || {}) };
+  const mzGreen = look => !!(window.DragonMaze && window.DragonMaze.green && window.DragonMaze.green(look)), GARDEN = ['Palace garden', 'Take the outlaw to the gate with the right answer, and don\u2019t let the palace guards catch you. Nothing moves until you do.'], gfOf = r => r.garden ? GARDEN[0] : GF[r.fmt][0], gf = (fmt, look) => fmt === 'maze' && mzGreen(look) ? GARDEN : GF[fmt];      // the same game in another world
+  const MAZE = { way: { steer: 'The student steers', step: 'Step by step', letter: 'Choose the gate only' }, speed: ['Slow', 'Normal', 'Fast'], foes: { 0: 'More and more', 1: '1', 2: '2', 3: '3', 4: '4' }, fire: { late: 'Near the end', off: 'Never', start: 'From the start' }, music: { ask: 'The student decides', on: 'On', off: 'Off' }, cast: { auto: UNIT.adult === true ? 'Adult (this course)' : 'Child-safe (this course)', kid: 'Child-safe', adult: 'Adult' } };      // the dragon maze (maze3d.js; maze.js is the flat one): how it is played
+  const FLATMZ = ['planet', 'station'], mzFlat = look => FLATMZ.includes(look), mz3 = look => !mzFlat(look) && !!window.DragonMaze.is3d && window.DragonMaze.is3d(look);
+  const looksFor = fmt => (fmt === 'show' ? ['studio', 'comic'] : fmt === 'bet' ? ['cards'] : fmt === 'maze' ? [...(window.DragonMaze.LOOKS ? ['trip', ...Object.keys(window.DragonMaze.LOOKS)] : []), ...FLATMZ, ...(window.DragonMaze.GARDENS ? ['gardens', ...Object.keys(window.DragonMaze.GARDENS)] : [])] : ['daylight', 'library', 'night', 'plain', 'studio', 'comic']).filter(k => k !== 'cards' || CARDS);
   const lookOf = (fmt, look) => fmt === 'wheel' ? 'plain' : fmt === 'roulette' ? 'casino' : looksFor(fmt).includes(look) ? look : looksFor(fmt)[0];
-  const gmCfg = st => { const c = (T.gm || {})[st.id] || {}; let fmt = st.game ? (c.fmt || 'quiz') : 'ww'; if (fmt === 'roulette' && !CASINO) fmt = 'wheel'; if (fmt === 'bet' && !CARDS) fmt = 'show'; return { fmt, n: c.n || 1, look: lookOf(fmt, c.look), bonus: c.bonus !== false }; };   // the wheel is always on the Plain look
+  const gmCfg = st => { const c = (T.gm || {})[st.id] || {}; let fmt = st.game ? (c.fmt || 'quiz') : 'ww'; if (fmt === 'roulette' && !CASINO) fmt = 'wheel'; if (fmt === 'bet' && !CARDS) fmt = 'show'; const look = lookOf(fmt, c.look); return { fmt, n: c.n || 1, look, bonus: c.bonus !== false, ...(fmt === 'maze' ? { way: MAZE.way[c.way] ? c.way : 'steer', speed: MAZE.speed[c.speed] ? +c.speed : 0, foes: MAZE.foes[c.foes] && !(mzFlat(look) && (+c.foes < 1 || +c.foes > 3)) ? +c.foes : mzFlat(look) ? 2 : 0, fire: MAZE.fire[c.fire] ? c.fire : 'late', music: MAZE.music[c.music] ? c.music : 'ask', castSet: MAZE.cast[c.cast] ? c.cast : 'auto', cast: c.cast === 'adult' || c.cast === 'kid' ? c.cast : UNIT.adult === true ? 'adult' : 'kid' } : {}) }; };   // the wheel is always on the Plain look
   const gmKey = st => st._k || (st._k = st.game.defs.map(d => st.pairs.find(p => p[1] === d)[0]));   // teacher only
   const gmId = s => s.key + ':' + s.u;
   function gmNew(key, N, plain) {
@@ -769,7 +1090,7 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
   // teacher: does the student's page really show what was sent? '' = yes
   let lateAt = 0, oldAt = 0;
   function lag() {
-    if (!T.stage) return ''; const st = stageById(T.stage), c = st && isGame(st) ? gmCfg(st) : null;
+    if (!T.stage || cur === '*') return ''; const st = stageById(T.stage), c = st && isGame(st) ? gmCfg(st) : null;
     if (Date.now() - rAt > 9000) return R.at && Date.now() - R.at < 3 * 3600e3 ? 'lost' : 'none';
     if (VER && (R.ver || 0) < VER) { if (!oldAt) oldAt = Date.now(); if (Date.now() - oldAt > 8000) return 'old'; } else oldAt = 0;      // it should have loaded the new version by itself by now
     if (R.hid) return 'away'; if (!R.joined) return 'join';
@@ -806,6 +1127,9 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
       const q = s.order.slice();
       v.forEach((x, i) => { const d = s.log[i][0], at = q.indexOf(d); if (at < 0) return; if (x) { o.res[d] = 1; o.right++; q.splice(at, 1); } else { o.wrong++; o.lives--; q.push(q.splice(at, 1)[0]); } });
       o.lives = Math.max(0, o.lives); o.done = !q.length || o.lives <= 0; o.cur = o.done ? null : q[0]; o.left = q;
+    } else if (fmt === 'maze') {      // the first gate decides the score; a wrong gate shuts, and the student goes on to the right one
+      const open = {}; v.forEach((x, i) => { const d = s.log[i][0]; if (o.res[d] === undefined) { o.res[d] = x; x ? o.right++ : o.wrong++; } if (x) open[d] = 1; });
+      o.done = Object.keys(open).length >= N; o.cur = s.ack < N ? s.order[s.ack] : null;
     } else if (fmt === 'match') {
       const mk = mine && vd.mk; o.placed = Object.keys(s.place).length;
       if (mk) { for (let d = 0; d < N; d++) { o.res[d] = mk[d] ? 1 : 0; mk[d] ? o.right++ : o.wrong++; } o.done = !!s.sent; }
@@ -823,7 +1147,7 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
   }
   // teacher: mark the student's moves. Only right/wrong travels, plus the answer to an item that is already closed.
   function gmVerdict(st, s, own) {
-    const c = gmCfg(st), o = { fmt: c.fmt, n: c.n, look: c.look, bonus: c.bonus };
+    const c = gmCfg(st), o = { fmt: c.fmt, n: c.n, look: c.look, bonus: c.bonus, ...(c.fmt === 'maze' ? { way: c.way, speed: c.speed, foes: c.foes, fire: c.fire, music: c.music, cast: c.cast } : {}) };
     if (c.fmt === 'ww' || !st.game) return o;
     const K = gmKey(st), ended = !own && !!T.ended[st.id];
     if (s && s.key === c.fmt + ':' + c.n) {
@@ -831,9 +1155,9 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
       o.v = s.log.map(([d, w]) => K[d] === w ? 1 : 0);
       if (c.fmt === 'match') { if (s.sent || ended) { o.mk = {}; K.forEach((w, d) => { o.mk[d] = s.place[d] === w ? 1 : 0; }); } }
       else {
-        s.log.forEach(([d], i) => { if (c.fmt !== 'find' || o.v[i]) o.k[d] = K[d]; });
+        s.log.forEach(([d], i) => { if ((c.fmt !== 'find' && c.fmt !== 'maze') || o.v[i]) o.k[d] = K[d]; });
         if (c.fmt !== 'find' && st.optionSets) {     // what the wrong choice means, why the best one wins, and the two options that "50:50" takes away
-          s.log.forEach(([d, w], i) => { const q = st.optionSets[K[d]]; if (!q) return; const x = q.wrong.find(y => y[0] === w); if (!o.v[i] && x) (o.m = o.m || {})[d] = x[2]; if (q.why) (o.y = o.y || {})[d] = q.why; });
+          s.log.forEach(([d, w], i) => { const q = st.optionSets[K[d]]; if (!q) return; const x = q.wrong.find(y => y[0] === w); if (!o.v[i] && x) { (o.m = o.m || {})[d] = x[2]; if (c.fmt === 'maze') ((o.mw = o.mw || {})[d] = o.mw[d] || {})[w] = x[2]; } if (q.why && (c.fmt !== 'maze' || o.v[i])) (o.y = o.y || {})[d] = q.why; });
           const d = (s.help || {}).cut; if (d !== undefined && st.optionSets[K[d]]) o.cut = { [d]: st.optionSets[K[d]].wrong.filter((y, i) => i !== ((s.help.r || 0) % 3)).map(y => y[0]) };
         }
         if (c.fmt === 'find' && gmDerive(st, s, o).done) K.forEach((w, d) => { o.k[d] = w; });
@@ -851,7 +1175,7 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
       const s = gmLive(st); if (!s) continue;
       const D = gmDerive(st, s, gmVerdict(st, s)); if (!D.done) continue;
       const h = (T.gmHist = T.gmHist || {})[st.id] = T.gmHist[st.id] || {};
-      if (!h[gmId(s)]) { h[gmId(s)] = { fmt: D.fmt, got: D.got, max: D.max, wrong: D.wrong, ...(D.pts === undefined ? {} : { points: D.pts }), at: Date.now(), answers: gmAnswers(st, s, D) }; news = true; }
+      if (!h[gmId(s)]) { h[gmId(s)] = { fmt: D.fmt, ...(D.fmt === 'maze' && mzGreen(gmCfg(st).look) ? { garden: 1 } : {}), got: D.got, max: D.max, wrong: D.wrong, ...(D.pts === undefined ? {} : { points: D.pts }), at: Date.now(), answers: gmAnswers(st, s, D) }; news = true; }
     }
     if (news) save('T', T);
     return news;
@@ -859,7 +1183,7 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
   const hhmm = t => new Date(t).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
   // soft tones made here (no sound files); they only ever follow the student's own click
   let actx = null, gmSel = null, gmDrag = null, landT = 0, autoT = 0, finFor = '';
-  const sndOn = () => !MIRROR && localStorage.getItem('gcu:snd') !== '0';
+  const sndOn = () => !MIRROR && !BOARD && localStorage.getItem('gcu:snd') !== '0';
   /* the sounds of the games, all made here from tones and noise. bus(): one channel that can be faded out at once */
   let mbus = null, nbuf = null;
   function bus() {
@@ -867,7 +1191,25 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
     if (!mbus) { const cp = actx.createDynamicsCompressor(); mbus = actx.createGain(); mbus.gain.value = 1; mbus.connect(cp); cp.connect(actx.destination); }
     return mbus;
   }
-  function hush() { if (!mbus) return; const b = mbus; mbus = null; try { b.gain.setTargetAtTime(0, actx.currentTime, .07); setTimeout(() => b.disconnect(), 700); } catch (e) { } }
+  // real applause with a few cheers (public domain recordings, see looks/applause licence.txt); until it is loaded, the claps made from noise
+  const CLAP = 'looks/applause.mp3'; let clapAb = null, clapBuf = null, clapEl = null, clapT = 0;
+  function clapLoad() {
+    if (clapEl || !player1()) return;
+    try { clapEl = new Audio(CLAP); clapEl.preload = 'auto'; } catch (e) { return; }
+    if (/^http/.test(location.protocol)) fetch(CLAP).then(x => x.ok ? x.arrayBuffer() : null).then(b => { clapAb = b; if (b && actx) return clapDec(); }).catch(() => { });
+  }
+  function clapDec() { return clapBuf ? Promise.resolve(clapBuf) : actx.decodeAudioData(clapAb.slice(0)).then(b => (clapBuf = b)); }
+  function clapPlay(at, d, v, out) {
+    const len = Math.min(4.5, d + 1), vol = Math.min(1, v * 5);
+    if (clapAb) {
+      clapDec().then(b => { const n = actx.createBufferSource(), g = actx.createGain(), a = Math.max(at, actx.currentTime); n.buffer = b; g.gain.setValueAtTime(vol, a); g.gain.setValueAtTime(vol, a + len * .55); g.gain.linearRampToValueAtTime(.0001, a + len); n.connect(g); g.connect(out); n.start(a); n.stop(a + len + .05); }).catch(() => { clapAb = null; });
+      return true;
+    }
+    if (/^http/.test(location.protocol) || !clapEl || clapEl.error || clapEl.readyState < 2) return false;
+    clearTimeout(clapT); clapT = setTimeout(() => { try { clapEl.currentTime = 0; clapEl.volume = vol; const q = clapEl.play(); if (q && q.catch) q.catch(() => { }); clapT = setTimeout(() => clapEl.pause(), len * 1000); } catch (e) { } }, Math.max(0, (at - actx.currentTime) * 1000));
+    return true;
+  }
+  function hush() { clearTimeout(clapT); try { if (clapEl) clapEl.pause(); } catch (e) { } if (!mbus) return; const b = mbus; mbus = null; try { b.gain.setTargetAtTime(0, actx.currentTime, .07); setTimeout(() => b.disconnect(), 700); } catch (e) { } }
   function play(fn) {
     if (!player1() || !sndOn()) return; const out = bus(); if (!out) return;
     if (!nbuf) { nbuf = actx.createBuffer(1, actx.sampleRate * 2, actx.sampleRate); const d = nbuf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1; }
@@ -881,7 +1223,7 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
       drum: (t, v) => { n(150, t, .28, v, 'sine', { to: 48, in: .12 }); z(t, .07, v * .5, 'lowpass', 900); },
       snare: (t, v) => { z(t, .13, v, 'highpass', 1400); n(210, t, .08, v * .5, 'triangle'); },
       crash: (t, v, d) => z(t, d || 1.3, v, 'highpass', 5200, 3000, .5),
-      claps: (t, d, v) => { for (let k = 0; k < d * 42; k++) { const u = Math.random(); z(t + u * d, .035 + Math.random() * .03, v * (.4 + Math.random() * .6) * Math.min(1, 2.4 * (1 - u) + .15), 'bandpass', 900 + Math.random() * 1500, 0, 1.6, .003); } },
+      claps: (t, d, v) => { if (clapPlay(T0 + t, d, v, out)) return; for (let k = 0; k < d * 42; k++) { const u = Math.random(); z(t + u * d, .035 + Math.random() * .03, v * (.4 + Math.random() * .6) * Math.min(1, 2.4 * (1 - u) + .15), 'bandpass', 900 + Math.random() * 1500, 0, 1.6, .003); } },
       whoosh: (t, d, v) => z(t, d, v, 'bandpass', 350, 2600, 1.1, d * .55) };
     try { fn(S); } catch (e) { }
   }
@@ -917,6 +1259,9 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
         else if (look === 'comic') { S.n(420, 0, .55, .14, 'triangle', { to: 85 }); S.z(.42, .16, .3, 'lowpass', 700); S.drum(.45, .45); }
         else { S.n(262, 0, .24, .13, 'triangle'); S.n(208, .17, .4, .13, 'triangle'); }
       }
+      else if (kind === 'caught') { S.n(420, 0, .5, .11, 'sawtooth', { to: 70, lp: 1500 }); S.drum(.4, .5); }      // the maze: caught, a crystal, one step
+      else if (kind === 'gem') { [880, 1175, 1568].forEach((f, i) => S.bell(f, i * .07, .45, .09)); }
+      else if (kind === 'step') { S.n(300, 0, .05, .05, 'triangle'); }
       else if (kind === 'between') {
         if (look === 'cards') return riffle(S, .05);
         S.whoosh(0, .75, .2);
@@ -1110,15 +1455,16 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
   // the student's game screen (also drawn, switched off, in the teacher's "Student view")
   function gmHtml(st, s, vd, D, ended, x) {
     const fmt = D.fmt, N = D.N, defs = st.game.defs, k = (vd && vd.k) || {};
-    const look = x.look, clue = d => { const g = st.game.gaps && st.game.gaps[d]; return g ? esc(g).replace('___', '<span class="ggap"></span>') : esc(defs[d]); };
+    const look = x.look, name = fmt === 'maze' && x.look === 'station' ? 'Station maze' : gf(fmt, look)[0], pic = d => { const f = st.game.clues && st.game.clues[d]; return f ? '<img class="gpic" src="' + esc(f) + '" alt="' + esc(defs[d]) + '">' : ''; }, clue = d => { const g = st.game.gaps && st.game.gaps[d]; if (pic(d)) return '<span class="gcue">' + pic(d) + '</span>'; return '<span class="gcue">' + (g ? oneGap(esc(g), '<span class="ggap"></span>') : esc(defs[d])) + '</span>'; };
+    const gapN = defs.filter((_, d) => st.game.gaps && st.game.gaps[d]).length, FIT = 'matches the definition', gi = d => gf(fmt, look)[1].replace(FIT, d == null ? (!gapN ? FIT : gapN === N ? 'completes the sentence' : 'fits') : st.game.gaps && st.game.gaps[d] ? 'completes the sentence' : FIT);      // the instruction names what the student really sees
     const mv = (MIRROR ? MV.cal : CALM.matches) ? '<button type="button" class="gsnd" data-g="move" title="This device asks pages to keep still. Switch it on to see the games move.">Movement: ' + (moveOn() ? 'on' : 'off') + '</button>' : '';
-    if (s.go === false && !ended) return '<div class="gopen">' + (look === 'cards' ? '<div class="gfan" aria-hidden="true">' + [0, 1, 2, 3].map(i => '<span class="c' + i + '">' + faceImg('', i) + '</span>').join('') + '</div>' : '') + '<p class="go1">' + (fmt === 'show' ? 'The Word Show' : GF[fmt][0]) + '</p><p class="go2">' + GF[fmt][1] + '</p><div class="gobtn"><button type="button" class="btn pri big gstart" data-g="start">Start playing</button><button type="button" class="gsnd" data-g="snd" title="Sound on or off">Sound: ' + (sndOn() || (MIRROR && MV.snd) ? 'on' : 'off') + '</button>' + mv + '</div></div>';
+    if (s.go === false && !ended) return (fmt === 'maze' ? '<canvas class="dmhero" aria-hidden="true"></canvas>' : '') + '<div class="gopen">' + (look === 'cards' ? '<div class="gfan" aria-hidden="true">' + [0, 1, 2, 3].map(i => '<span class="c' + i + '">' + faceImg('', i) + '</span>').join('') + '</div>' : '') + '<p class="go1">' + (fmt === 'show' ? 'The Word Show' : name) + '</p><p class="go2">' + (fmt === 'quiz' || fmt === 'wheel' ? gi() : gf(fmt, look)[1]) + '</p><div class="gobtn"><button type="button" class="btn pri big gstart" data-g="start">Start playing</button><button type="button" class="gsnd" data-g="snd" title="Sound on or off">Sound: ' + (sndOn() || (MIRROR && MV.snd) ? 'on' : 'off') + '</button>' + mv + '</div></div>';
     const curD = isQ(fmt) ? (s.ack < N ? s.order[s.ack] : null) : isWh(fmt) ? s.cur : D.cur;
     const dots = (fmt === 'match' ? defs.map((_, i) => D.res[i] === 1 ? 'ok' : D.res[i] === 0 ? 'no' : s.place[i] ? 'cur' : '') : s.order.map(d => D.res[d] === 1 ? 'ok' : D.res[d] === 0 ? 'no' : d === curD ? 'cur' : '')).map(c => '<i class="' + c + '"></i>').join('');
-    const head = mid => '<div class="gmh"><b class="gmt">' + GF[fmt][0] + '</b><span class="gmp">' + mid + '</span><span class="gdots" aria-hidden="true">' + dots + '</span><span class="gms' + (x.fresh >= 0 && D.pts !== undefined ? ' hit' : '') + '">' + (D.pts === undefined ? 'Score ' + D.got + ' / ' + N : (fmt === 'bet' ? D.pts + (D.pts === 1 ? ' chip' : ' chips') : D.pts + ' points')) + '</span><button type="button" class="gsnd" data-g="snd" title="Sound on or off">Sound: ' + (sndOn() || (MIRROR && MV.snd) ? 'on' : 'off') + '</button>' + mv + '</div>';
+    const head = mid => '<div class="gmh"><b class="gmt">' + name + '</b><span class="gmp">' + mid + '</span><span class="gdots" aria-hidden="true">' + dots + '</span><span class="gms' + (x.fresh >= 0 && D.pts !== undefined ? ' hit' : '') + '">' + (D.pts === undefined ? 'Score ' + D.got + ' / ' + N : (fmt === 'bet' ? D.pts + (D.pts === 1 ? ' chip' : ' chips') : D.pts + ' points')) + '</span><button type="button" class="gsnd" data-g="snd" title="Sound on or off">Sound: ' + (sndOn() || (MIRROR && MV.snd) ? 'on' : 'off') + '</button>' + mv + '</div>';
     if (x.phase) return phHtml(st, s, D, look, x.phase);
     const summary = () => '<div class="gdone"><p class="gbig">' + (D.pts === undefined ? D.got + ' / ' + N : D.pts + '<small>' + (fmt === 'bet' ? ' in chips' : ' points') + '</small>') + '</p><p class="gmsg">' + (D.pts === undefined ? '' : D.got + ' of ' + N + ' right. ') + (ended && !D.done ? 'Your teacher has ended the game. Here are the answers.' : D.got === N ? (D.pts === undefined ? 'All ' + N + ' right.' : 'A perfect round!') : fmt === 'find' && D.lives <= 0 ? 'No lives left. Here are the answers.' : 'Finished. Here are the answers.') + '</p><table class="gsum">' +
-      defs.map((d, i) => '<tr class="' + (D.res[i] === 1 ? 'ok' : D.res[i] === 0 || D.done ? 'no' : '') + '"><td>' + (D.res[i] === 1 ? '\u2713' : D.res[i] === 0 || D.done ? '\u2717' : '\u00b7') + '</td><td><b>' + esc(k[i] || '\u2014') + '</b></td><td>' + esc(d) + '</td></tr>').join('') + '</table>' +
+      defs.map((d, i) => '<tr class="' + (D.res[i] === 1 ? 'ok' : D.res[i] === 0 || D.done ? 'no' : '') + '"><td>' + (D.res[i] === 1 ? '\u2713' : D.res[i] === 0 || D.done ? '\u2717' : '\u00b7') + '</td><td><b>' + esc(k[i] || '\u2014') + '</b></td><td>' + (pic(i) || esc(d)) + '</td></tr>').join('') + '</table>' +
       (ended ? '' : '<button type="button" class="btn pri big" data-g="again">Play again</button>') + '</div>';
     const wait = x.late ? 'Waiting for your teacher\u2019s page \u2026' : 'Checking \u2026';
     const optHtml = (w, i, d, cls, off, mark) => '<button type="button" class="gopt' + cls + '" data-g="opt" data-d="' + d + '" data-w="' + esc(w) + '"' + (off ? ' disabled' : '') + '>' + (look === 'cards' ? faceImg(w, i) : '<i>' + 'ABCD'[i] + '</i> ') + '<span>' + esc(w) + '</span>' + (mark || '') + '</button>';
@@ -1157,22 +1503,27 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
     };
     const qpanel = (d, nextAct, nextLabel) => {
       const t = D.tries[d], pick = t && t[0][0], ver = t ? t[0][1] : null;
-      return '<div class="gq"><p class="gdef' + (x.newDef ? ' in' : '') + '">' + clue(d) + '</p><div class="gopts">' + st.game.quiz[d].map((w, i) =>
+      return '<div class="gq"><p class="gdef' + (x.newDef ? ' in' : '') + '"><span class="gcol">' + (fmt === 'quiz' ? '<small class="gin">' + gi(d) + '</small>' : '') + clue(d) + '</span></p><div class="gopts">' + st.game.quiz[d].map((w, i) =>
         optHtml(w, i, d, (pick === w ? ' sel' + (ver === 1 ? ' ok' : ver === 0 ? ' no' : '') : '') + (ver === 0 && k[d] === w ? ' right' : ''), t || ended)).join('') + '</div><div class="gfb">' +
         (!t ? '' : ver === -1 ? '<span class="gwait">' + wait + '</span>' : (ver ? '<span class="gok">\u2713 Right</span>' : '<span class="gno">\u2717 Not this time' + (k[d] ? ': it is <b>' + esc(k[d]) + '</b>' : '') + '</span>') + learn(d, pick) + '<button type="button" class="btn pri" data-g="' + nextAct + '">' + nextLabel + '</button>') + '</div></div>';
     };
     if (fmt === 'quiz') {
       if (ended || s.ack >= N) return head('Finished') + summary();
-      return head('Question ' + (s.ack + 1) + ' of ' + N) + '<p class="gmi">' + GF.quiz[1] + '</p>' + qpanel(s.order[s.ack], 'next', s.ack === N - 1 ? 'See my score' : 'Next');
+      return head('Question ' + (s.ack + 1) + ' of ' + N) + '<p class="gmi">' + gi(s.order[s.ack]) + '</p>' + qpanel(s.order[s.ack], 'next', s.ack === N - 1 ? 'See my score' : 'Next');
     }
     if (isShow(fmt)) {
       if (ended || s.ack >= N) return head('Finished') + summary();
       return head((fmt === 'bet' ? 'Hand ' : 'Question ') + (s.ack + 1) + ' of ' + N) + showPanel(s.order[s.ack]);
     }
+    if (fmt === 'maze') {
+      if (ended || s.ack >= N) return head('Finished') + summary();
+      const d = s.order[s.ack], tr = D.tries[d] || [];
+      return head('Clue ' + (s.ack + 1) + ' of ' + N) + (x.ro ? '<div class="gq"><p class="gdef">' + clue(d) + '</p><div class="gopts">' + st.game.quiz[d].map((w, i) => { const t = tr.find(y => y[0] === w); return optHtml(w, i, d, !t ? '' : t[1] === 1 ? ' ok' : t[1] === 0 ? ' no' : ' sel', true); }).join('') + '</div></div>' : '<div class="dmhost"></div>');
+    }
     if (fmt === 'find') {
       if (ended || D.done) return head('Finished') + summary();
       const solved = {}, last = s.log[s.log.length - 1]; s.log.forEach(([d, w], i) => { if (D.v[i] === 1) solved[w] = 1; });
-      return head(D.left.length + ' to go') + '<p class="gmi">' + GF.find[1] + '</p><div class="gband"><p class="gdef' + (x.newDef ? ' in' : '') + '">' + esc(defs[D.cur]) + '</p><span class="glives" title="Lives left: ' + D.lives + '"><small>Lives</small>' + '\u2665'.repeat(D.lives) + '<i>' + '\u2665'.repeat(3 - D.lives) + '</i></span></div>' +
+      return head(D.left.length + ' to go') + '<p class="gmi">' + GF.find[1] + '</p><div class="gband"><p class="gdef' + (x.newDef ? ' in' : '') + '">' + (pic(D.cur) || esc(defs[D.cur])) + '</p><span class="glives" title="Lives left: ' + D.lives + '"><small>Lives</small>' + '\u2665'.repeat(D.lives) + '<i>' + '\u2665'.repeat(3 - D.lives) + '</i></span></div>' +
         (D.pending ? '<p class="gwait">' + wait + '</p>' : '') + '<div class="gtiles">' + st.game.words.map(w => solved[w]
           ? '<button type="button" class="gtile gone" disabled>\u2713 ' + esc(w) + '</button>'
           : '<button type="button" class="gtile' + (D.pending && last[1] === w ? ' wait' : '') + (x.fresh >= 0 && !D.v[x.fresh] && s.log[x.fresh][1] === w ? ' bad' : '') + '" data-g="tile" data-w="' + esc(w) + '"' + (D.pending ? ' disabled' : '') + '>' + esc(w) + '</button>').join('') + '</div>';
@@ -1181,7 +1532,7 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
       const used = Object.values(s.place), lock = s.sent || ended, tray = st.game.words.filter(w => !used.includes(w));
       return head(D.placed + ' of ' + N + ' placed') + '<p class="gmi">' + GF.match[1] + '</p><div class="gmatch' + (gmSel && !x.ro && !lock ? ' picking' : '') + '"><div class="gtray">' +
         (tray.length ? tray.map(w => '<button type="button" class="gtile' + (gmSel === w && !x.ro ? ' sel' : '') + '" data-g="tile" data-w="' + esc(w) + '"' + (lock ? ' disabled' : ' draggable="true"') + '>' + esc(w) + '</button>').join('') : '<span class="gnone">All placed.</span>') + '</div><ol class="gdefs">' +
-        defs.map((d, i) => '<li><button type="button" class="gbox' + (s.place[i] ? ' filled' : '') + (D.res[i] === 1 ? ' ok' : D.res[i] === 0 ? ' no' : '') + '" data-g="box" data-d="' + i + '"' + (lock ? ' disabled' : '') + '>' + (s.place[i] ? esc(s.place[i]) : '&nbsp;') + '</button><span class="gdtxt">' + esc(d) + '</span>' + (k[i] && k[i] !== s.place[i] ? '<span class="key">' + esc(k[i]) + '</span>' : '') + '</li>').join('') + '</ol></div><div class="gfoot">' +
+        defs.map((d, i) => '<li><button type="button" class="gbox' + (s.place[i] ? ' filled' : '') + (D.res[i] === 1 ? ' ok' : D.res[i] === 0 ? ' no' : '') + '" data-g="box" data-d="' + i + '"' + (lock ? ' disabled' : '') + '>' + (s.place[i] ? esc(s.place[i]) : '&nbsp;') + '</button><span class="gdtxt">' + (pic(i) || esc(d)) + '</span>' + (k[i] && k[i] !== s.place[i] ? '<span class="key">' + esc(k[i]) + '</span>' : '') + '</li>').join('') + '</ol></div><div class="gfoot">' +
         (D.done ? '<span class="tag">\u2713 Sent</span><span class="score">Score: ' + D.got + ' / ' + N + '</span>' + (ended ? '' : '<button type="button" class="btn" data-g="again">Play again</button>')
           : s.sent ? '<span class="gwait">' + wait + '</span>'
             : ended ? '' : '<button type="button" class="btn pri big" data-g="send"' + (D.placed ? '' : ' disabled') + '>Send</button>') + '</div>';
@@ -1189,7 +1540,7 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
     if (fmt === 'wheel') {
       if (ended || (D.done && s.cur === null)) return head('Finished') + summary();
       const left = N - Object.keys(D.tries).length;
-      return head(left + ' to go') + '<p class="gmi">' + GF.wheel[1] + '</p><div class="gwheel' + (s.cur !== null && s.landed ? ' q' : '') + '"><div class="gwl"><div class="gwbox"><i class="gwptr"></i>' + wheelSvg(st, s, D) + '</div>' +
+      return head(left + ' to go') + '<p class="gmi">' + gi(s.cur !== null && s.landed ? s.cur : null) + '</p><div class="gwheel' + (s.cur !== null && s.landed ? ' q' : '') + '"><div class="gwl"><div class="gwbox"><i class="gwptr"></i>' + wheelSvg(st, s, D) + '</div>' +
         (s.cur === null ? '<button type="button" class="btn pri big" data-g="spin">Spin</button>' : '') + '</div><div class="gwr">' +
         (s.cur === null ? '<p class="gwmsg">Spin the wheel. The clue it stops on is yours.</p>' : !s.landed ? '<p class="gwmsg">\u2026</p>' : qpanel(s.cur, D.done ? 'next' : 'spin', D.done ? 'See my score' : 'Spin again')) + '</div></div>';
     }
@@ -1296,8 +1647,8 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
   // the teacher's live board: every definition, its key, and the student's answer the moment it arrives
   function gmBoardHtml(st) {
     const c = gmCfg(st), s = gmLive(st), K = gmKey(st), defs = st.game.defs, N = defs.length, D = s ? gmDerive(st, s, gmVerdict(st, s)) : null;
-    let h = '<div class="gboard"><div class="gbh"><b>' + GF[c.fmt][0] + '</b>';
-    if (!s) h += '<span>' + (Date.now() - rAt < 9000 ? 'The student has not opened this game yet.' : 'No student is connected yet. The student starts the game on the student page with \u201cStart playing\u201d. To try it here, press \u201cPlay it yourself\u201d.') + '</span>';
+    let h = '<div class="gboard"><div class="gbh"><b>' + gf(c.fmt, c.look)[0] + '</b>';
+    if (!s) h += cur === '*' ? '' : '<span>' + (Date.now() - rAt < 9000 ? 'The student has not opened this game yet.' : 'No student is connected yet. The student starts the game on the student page with \u201cStart playing\u201d. To try it here, press \u201cPlay it yourself\u201d.') + '</span>';
     else if (s.go === false) h += '<span>The student is on the opening screen and has not pressed \u201cStart playing\u201d yet.</span>';
     if (s && s.go !== false) h += '<span>' + (c.fmt === 'match' ? D.placed + ' of ' + N + ' placed \u00b7 ' + (s.sent ? 'sent' : 'not sent yet') : c.fmt === 'find' ? D.right + ' of ' + N + ' matched \u00b7 lives left: ' + D.lives : Object.keys(D.tries).length + ' of ' + N + ' answered') + '</span>' +
       (c.fmt === 'match' && !s.sent ? '' : '<span class="gok">' + D.right + ' right</span><span class="gno">' + D.wrong + ' wrong</span>') + (D.pts === undefined ? '' : '<span>' + D.pts + (c.fmt === 'bet' ? ' in chips' : ' points') + '</span>') + (D.done ? '<span class="tag end">round finished</span>' : '') + '<span class="score">Score now: ' + D.got + ' / ' + N + '</span>';
@@ -1310,7 +1661,7 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
       h += '<tr class="' + (cur ? 'cur' : '') + '"><td>' + (cur ? '<span class="here">on screen</span>' : '') + (s && c.fmt === 'roulette' ? '<span class="rlbn" title="The number of this clue on the student\u2019s wheel">' + rlNum(s.order.indexOf(d), N) + '</span>' : '') + '</td><td>' + esc(p[1]) + '</td><td class="gkw">' + esc(K[d]) + '</td><td>' + chips + '</td></tr>';
     }
     const hist = Object.values((T.gmHist || {})[st.id] || {});
-    return h + '</tbody></table>' + (hist.length ? '<p class="ghist"><b>Finished rounds:</b> ' + hist.map((r, i) => (i + 1) + '. ' + GF[r.fmt][0] + ' ' + r.got + '/' + r.max + (r.points === undefined ? '' : ', ' + r.points + (r.fmt === 'bet' ? ' in chips' : ' points')) + ' (' + hhmm(r.at) + ')').join(' \u00b7 ') + '</p>' : '') + '</div>';
+    return h + '</tbody></table>' + (hist.length ? '<p class="ghist"><b>Finished rounds:</b> ' + hist.map((r, i) => (i + 1) + '. ' + gfOf(r) + ' ' + r.got + '/' + r.max + (r.points === undefined ? '' : ', ' + r.points + (r.fmt === 'bet' ? ' in chips' : ' points')) + ' (' + hhmm(r.at) + ')').join(' \u00b7 ') + '</p>' : '') + '</div>';
   }
   // While a game runs, the student's page shows nothing but the game, and all of it at once: the title goes, on a phone the bar on top too,
   // and what is still too tall is drawn a little smaller. The size only goes down during a round, so that nothing jumps between two questions.
@@ -1324,12 +1675,13 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
     if (MIRROR) { g.style.setProperty('--gz', MV.fit || 1); return; }
     const room = () => { const z = +document.documentElement.style.getPropertyValue('--z') || 1; return b.classList.contains('small') ? H : H - ($('.top').offsetHeight || 0) - 24 * z; };
     const tall = () => { const a = g.getBoundingClientRect(); return a.height; };
-    let k = fitMem.k; g.style.setProperty('--gz', k); if (g.dataset.fmt !== 'match' && (!g.classList.contains('ph') || g.classList.contains('ph-bonus'))) while (k > FITMIN && tall() > room() + 1) { k = Math.round((k - .03) * 100) / 100; g.style.setProperty('--gz', k); }
+    let k = fitMem.k; g.style.setProperty('--gz', k); if (!['match', 'maze'].includes(g.dataset.fmt) && (!g.classList.contains('ph') || g.classList.contains('ph-bonus'))) while (k > FITMIN && tall() > room() + 1) { k = Math.round((k - .03) * 100) / 100; g.style.setProperty('--gz', k); }
     if (k !== fitMem.k) { fitMem.k = k; push(60); }
   }
   if (ROLE === 'student' && !MIRROR) { window.addEventListener('resize', () => { if (document.body.classList.contains('play')) playMode(true, fitMem.key.split(',')[0]); }); if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { if (document.body.classList.contains('play')) playMode(true, fitMem.key.split(',')[0]); }); }
   function gmPaint(stageEl, st, mode) {
     const box = $('[data-gm]', stageEl); if (!box || !st.game) return;
+    if (BOARD) { if (!$('.bgame', box)) box.innerHTML = '<p class="bgame">Play the game on your own phone or computer.</p>'; return; }
     const clear = () => { if (box.innerHTML) box.innerHTML = ''; box._sig = ''; if (mode === 'student') playMode(false); };
     if (mode === 'teacher') {
       if (gmCfg(st).fmt === 'ww') return clear();
@@ -1343,8 +1695,8 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
     const D = gmDerive(st, s, vd), late = live && D.pending && Date.now() - (s.at || 0) > 4000;
     const id = gmId(s), look = lookOf(D.fmt, vd.look), N = D.N;
     if (live && !MIRROR && ph && (ph.id !== id || ended)) phStop();
-    const seen = box._id === id && box._seenLive === id, fin = D.done && (isQ(D.fmt) ? s.ack >= N : isWh(D.fmt) ? s.cur === null : true);
-    if (live && !MIRROR && fin && !ended && seen && finFor !== id && !ph) { finFor = id; phSet('end', id, 3600); sfx('end', look, D.got >= N * .75); toGame(); }
+    const seen = box._id === id && box._seenLive === id, fin = D.done && (isQ(D.fmt) || D.fmt === 'maze' ? s.ack >= N : isWh(D.fmt) ? s.cur === null : true);
+    if (live && !MIRROR && fin && !ended && seen && finFor !== id && !ph) { finFor = id; if (D.fmt !== 'maze') phSet('end', id, 3600); if (D.fmt === 'maze' && mz3(look) && sndOn()) window.DragonMaze.end(D.got >= N * .75); else sfx('end', look, D.got >= N * .75); toGame(); }
     const phase = live ? ph : null;
     if (live && D.fmt === 'show' && s.go && !phase && s.ack < N && !D.tries[s.order[s.ack]] && !(s.t0 && s.t0[0] === s.order[s.ack])) { s.t0 = [s.order[s.ack], Date.now()]; gmKeep(); }
     const sig = phase ? 'ph' + phase.k + phase.at : JSON.stringify([s, vd, ended, late, mode, live ? gmSel : 0, sndOn(), moveOn(), MIRROR && MV.snd]);
@@ -1353,9 +1705,11 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
     const fresh = !phase && box._id === id && D.v.length > (box._v || 0) ? D.v.length - 1 : -1, newDef = box._id !== id || box._cur !== D.cur || !!box._ph;
     const sentNow = !phase && box._id === id && D.fmt === 'match' && D.done && !box._done;
     if (D.fmt === 'roulette') { rlPreload(); if (live && !rsfxEl.roll) try { rsfxEl.roll = new Audio(RSFX.roll); rsfxEl.roll.preload = 'auto'; } catch (e) { } }
+    if (live) clapLoad();
     if (live && s.go === false) scoreLoad(look);
     const dealt = D.fmt === 'bet' && !!s.bet && box._bet !== s.bet[0];
     box.innerHTML = '<div class="gm look-' + look + (mode === 'preview' ? ' ro' : '') + (s.go === false && !ended ? ' pre' : '') + (phase ? ' ph ph-' + phase.k : box._ph && box._ph !== 'lock' ? ' come' : '') + '" data-fmt="' + D.fmt + '">' + (ANIM['fx' + look] ? '<canvas class="gfx" data-art="fx' + look + '" aria-hidden="true"></canvas>' : '') + gmHtml(st, s, vd, D, ended, { fresh, newDef, late, look, phase, dealt, ro: mode === 'preview', pose: box._pose }) + '</div>';
+    if (live) mazeShow(box, st, s, vd, D, look, late);
     if (mode === 'student') playMode(!ended && (!!phase || !fin), D.fmt + id.replace(/,/g, ''));
     box._bet = s.bet ? s.bet[0] : null; box._ph = phase ? phase.k : '';
     if (phase) { box._sig = sig; box._id = id; if (phase.k !== 'open') box._seenLive = id; return; }
@@ -1368,7 +1722,7 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
     }
     box._sig = sig; box._id = id; box._v = D.v.length; box._cur = D.cur; box._rot = s.rot; box._done = D.done;
     if (live) {
-      if (fresh >= 0) { sfx(D.v[fresh] ? 'ok' : 'no', look); if (D.fmt === 'bet') sfx(D.v[fresh] ? 'pay' : 'rake', look); } else if (dealt) sfx('flip', look); else if (D.fmt === 'bet' && newDef && !D.done && !(s.bet && s.bet[0] === D.cur) && $('.gdeal.deal', box)) sfx('deal', look);
+      if (D.fmt === 'maze' && mz3(look)) { /* the 3D maze has its own sounds */ } else if (fresh >= 0 && (D.fmt !== 'maze' || !fin)) { sfx(D.v[fresh] ? 'ok' : 'no', look); if (D.fmt === 'bet') sfx(D.v[fresh] ? 'pay' : 'rake', look); } else if (dealt) sfx('flip', look); else if (D.fmt === 'bet' && newDef && !D.done && !(s.bet && s.bet[0] === D.cur) && $('.gdeal.deal', box)) sfx('deal', look);
       clearTimeout(autoT); if (!MIRROR && fresh >= 0 && D.fmt === 'show' && D.v[fresh] && !(vd.y && vd.y[s.log[fresh][0]])) autoT = setTimeout(() => { const s2 = gmRound(st); if (s2 && gmId(s2) === id && s2.ack === s.ack && !ph) { gmNext(st, s2, vd); gmKeep(); gmRefresh(); } }, 3200);
       if (fin && box._fin !== id && !ended && D.got >= D.N * .75 && (fresh >= 0 || sentNow || box._seenLive === id)) {   // a little shower of paper for a good round
         const cf = document.createElement('div'); cf.className = 'gconf'; const C = ['#0E8388', '#FB6A5A', '#E8A33D', '#6C63D9', '#2FB56A', '#FF7A90'];
@@ -1381,6 +1735,24 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
       }
     }
   }
+  // the dragon maze lives on while the page around it is drawn again: one maze for one round, put back into its place each time
+  let mz = null;
+  function mazeShow(box, st, s, vd, D, look, late) {
+    const cv = $('.dmhero', box), host = $('.dmhost', box); if (cv) window.DragonMaze.hero(cv, look, vd.cast);
+    if (!host) { if (D.fmt === 'maze') mz = null; return; }
+    const id = gmId(s), d = s.order[s.ack], w = {}, tr = D.tries[d] || []; let right = null;
+    if (!mz || mz.id !== id || mz.at !== box || mz.flat !== mzFlat(look)) mz = { id, at: box, flat: mzFlat(look), g: window.DragonMaze.create({ gate: i => mazeGate(st, i), next: () => mazeNext(st, id), sound: k => sfx(k, look) }, MIRROR, look) };
+    tr.forEach(([x, v]) => { if (v === 0) w[x] = ((vd.mw || {})[d] || {})[x] || ''; else if (v === 1) right = x; });
+    host.appendChild(mz.g.el); const f = st.game.clues && st.game.clues[d], gap = st.game.gaps && st.game.gaps[d];
+    mz.g.state({ id: id + '/' + s.ack, clue: f ? '<img class="gpic" src="' + esc(f) + '" alt="' + esc(st.game.defs[d]) + '">' : gap ? oneGap(esc(gap), '<span class="ggap"></span>') : esc(st.game.defs[d]), words: st.game.quiz[d], wrong: w, right, pending: tr.length && tr[tr.length - 1][1] === -1 ? tr[tr.length - 1][0] : null, late: !!late, way: vd.way || 'steer', look, speed: vd.speed || 0, foes: vd.foes === undefined ? 2 : vd.foes, fire: vd.fire, music: vd.music, cast: vd.cast, snd: sndOn(), at: s.ack, of: D.N });
+    const mc = $('.dmb canvas:not(.dmmini)', mz.g.el); if (mc && !MIRROR && s.go && !/^(INPUT|SELECT|TEXTAREA)$/.test((document.activeElement || {}).tagName)) mc.focus({ preventScroll: true });
+  }
+  function mazeGate(st, i) {      // the spaceman stands at a gate: that is the answer
+    const vd = gmSeen(st); if (!vd || vd.fmt !== 'maze' || (ROLE === 'student' && G.ended[st.id])) return;
+    const s = gmEnsure(st, vd), D = gmDerive(st, s, vd), d = D.cur; if (d === null || D.pending) return; const w = st.game.quiz[d][i];
+    if ((D.tries[d] || []).some(t => t[0] === w || t[1] === 1)) return; s.log.push([d, w]); s.at = Date.now(); gmKeep(); gmRefresh();
+  }
+  function mazeNext(st, id) { const s = gmRound(st), vd = gmSeen(st); if (!s || !vd || gmId(s) !== id) return; const D = gmDerive(st, s, vd); if (D.cur === null || !(D.tries[D.cur] || []).some(t => t[1] === 1)) return; s.ack++; gmKeep(); gmRefresh(); }
   function gmRefresh() { const root = $('.stage', app); if (!root) return; const st = stageById(root.dataset.stage); if (isGame(st)) gmPaint(root, st, gmMode(st)); }
   function gmPlace(s, d, w) { if (w) { for (const k of Object.keys(s.place)) if (s.place[k] === w) delete s.place[k]; s.place[d] = w; } else delete s.place[d]; }
   function gmNext(st, s, vd) {      // on to the next question, with a short look at the picture in between
@@ -1409,8 +1781,8 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
     if (a === 'bon') return bonusPick(st, vd, b);
     if (ph) return;
     const s = gmEnsure(st, vd), D = gmDerive(st, s, vd), N = D.N, look = lookOf(D.fmt, vd.look);
-    if (a === 'again') { const s1 = gmNew(s.key, N); s1.go = true; if (ROLE === 'student') S.gm[st.id] = s1; else trial.s = s1; gmSel = null; opening(s1, look); }
-    else if (a === 'start') { if (s.go !== false) return; s.go = true; opening(s, look); }
+    if (a === 'again') { const s1 = gmNew(s.key, N); s1.go = true; if (ROLE === 'student') S.gm[st.id] = s1; else trial.s = s1; gmSel = null; if (D.fmt === 'maze') toGame(); else opening(s1, look); }
+    else if (a === 'start') { if (s.go !== false) return; s.go = true; if (D.fmt === 'maze') toGame(); else opening(s, look); }
     else if (a === 'opt') { const d = +b.dataset.d; if (D.tries[d] || D.pending) return;
       if (D.fmt === 'bet' && !(s.bet && s.bet[0] === d)) return;
       s.log.push(D.fmt === 'show' ? [d, b.dataset.w, s.t0 && s.t0[0] === d ? Date.now() - s.t0[1] : 0, ((s.help || {}).x3 === d ? 3 : (s.help || {}).dbl === d ? 2 : 1)] : D.fmt === 'bet' ? [d, b.dataset.w, s.bet[1]] : [d, b.dataset.w]); s.at = Date.now();
@@ -1451,36 +1823,217 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
     stage.addEventListener('dragend', () => { gmDrag = null; });
   }
 
+  /* ---------- role cards: every student gets a card of their own ----------
+     Each student's page makes a pair of keys and sends the open half. The teacher page locks a card for one page only, so nobody else in the class can read it.
+     The pictures wait locked on every page; their keys are on the card. The other half reaches a student only when the teacher presses "Reveal all".
+     T.cd[stage]: n = the deal (its time), seats = who has which role in which group ('T' = the teacher, role 'L' = listener) */
+  const CD = { box: '', card: null, left: 0, at: 0 }, CDB = {}, LISTEN = { who: 'The listener', sit: 'You listen this time. You play in the next round.', goal: 'Write down two phrases that worked and one you would say differently.', secret: 'After the reveal, you speak first.', ask: ['A phrase that worked', 'Another phrase that worked', 'One to say differently'], say: ['I liked the way you said \u2026', 'You could also say \u2026'], hint: 'Listen for how they say no.' };
+  let cdPub = null, cdPriv = null, cdSee = '';      // cdSee: the stage whose cards the teacher looks at. Never saved, so a shared page starts without them
+  const ecdh = { name: 'ECDH', namedCurve: 'P-256' };
+  async function cdKeys() {
+    if (MIRROR || BOARD || HOME || !UNIT.stages.some(s => s.type === 'cards')) return; const box = ROLE === 'teacher' ? T : S;
+    try {
+      if (!box.ek) { const p = await crypto.subtle.generateKey(ecdh, true, ['deriveKey']); box.ek = { d: await crypto.subtle.exportKey('jwk', p.privateKey), p: bu(new Uint8Array(await crypto.subtle.exportKey('raw', p.publicKey))) }; save(ROLE === 'teacher' ? 'T' : 'S', box); }
+      cdPriv = await crypto.subtle.importKey('jwk', box.ek.d, ecdh, false, ['deriveKey']); cdPub = box.ek.p;
+    } catch (e) { cdPriv = null; }
+  }
+  const cdKey = async pub => crypto.subtle.deriveKey({ name: 'ECDH', public: await crypto.subtle.importKey('raw', ub(pub), ecdh, false, []) }, cdPriv, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+  const cdNow = () => { const s = stageById(T.stage); return s && s.type === 'cards' ? s : null; };
+  const cdOf = st => { T.cd = T.cd || {}; return T.cd[st.id] = T.cd[st.id] || { n: 0, grp: '', key: '', seats: [], sent: false, reveal: false, hints: {}, phr: true, trend: 'none' }; };
+  const cdCard = (st, r) => r === 'L' ? LISTEN : st.roles[r], cdName = k => k === 'T' ? 'You' : nameOf(k);
+  const andList = L => L.length < 2 ? L.join('') : L.slice(0, -1).join(', ') + ' and ' + L[L.length - 1];
+  function cdOpts(st, n) {      // the ways to group this many students with this set
+    const r = Object.keys(st.roles).length, p = n >> 1, W = p === 1 ? 'One pair' : ['', '', 'Two', 'Three', 'Four', 'Five'][p] ? ['', '', 'Two', 'Three', 'Four', 'Five'][p] + ' pairs' : p + ' pairs', all = n > 2 && n <= r ? [['all', 'All ' + n + ' together']] : [];
+    if (n < 2) return [['me', 'With you']];
+    if (n % 2) return [...all, ['pairs', W + ' and a listener'], ['me', W + ', one with you']];
+    return st.prefer === 'all' ? [...all, ['pairs', W]] : [['pairs', W], ...all];
+  }
+  function cdSeats(st) {      // who gets which card. A deal that is out stays as it is until the teacher deals again
+    const c = cdOf(st), L = roster().filter(onl), key = L.join(); if (c.sent || (c.key === key + c.grp && c.seats.length)) return c;
+    const o = cdOpts(st, L.length); if (!o.some(x => x[0] === c.grp)) c.grp = o[0][0]; c.key = key + c.grp; const out = [], p = L.length >> 1;
+    if (c.grp === 'all') L.forEach((s, i) => out.push({ s, role: 'ABCDE'[i], g: 1 }));
+    else L.forEach((s, i) => { if (!(L.length % 2 && i === L.length - 1)) out.push({ s, role: 'AB'[i % 2], g: 1 + (i >> 1) }); else if (c.grp === 'me') out.push({ s, role: 'A', g: p + 1 }, { s: 'T', role: 'B', g: p + 1 }); else out.push({ s, role: 'L', g: p }); });
+    c.seats = out; return c;
+  }
+  const cdGroups = c => [...new Set(c.seats.map(s => s.g))].map(g => c.seats.filter(s => s.g === g));
+  function cdFor(sid) {      // the card of one page: this, and nothing else, reaches the student
+    const st = cdNow(), c = st && (T.cd || {})[st.id], me = c && c.sent && c.seats.find(x => x.s === sid); if (!me) return null;
+    const k = cdCard(st, me.role), mates = c.seats.filter(x => x.g === me.g && x !== me);
+    const med = (m, mine) => { if (!m) return null; const o = JSON.parse(JSON.stringify(m)); if (o.t === 'chart') { const all = c.reveal || c.trend === 'both', up = o.up, dn = o.down, tr = o.tr; delete o.up; delete o.down; delete o.tr; if (all || (mine && c.trend === 'own' && tr === 'up')) o.up = up; if (all || (mine && c.trend === 'own' && tr === 'down')) o.down = dn; } if (c.reveal && st.diffs) { if (o.t === 'rep') o.on = st.diffs.map(d => d.k); if (o.t === 'spot') o.rings = st.diffs.map(d => (o.v === 'b' && d.b) || d.a); } return o; };
+    return { id: st.id, n: c.n, role: me.role, who: k.who, sit: k.sit, goal: k.goal, secret: k.secret, ask: k.ask, say: c.phr ? k.say : null, media: med(k.media, true), hint: c.hints[sid] || '', mates: mates.map(x => ({ role: x.role, name: x.s === 'T' ? 'your teacher' : cdName(x.s) })),
+      rest: c.reveal && me.role !== 'L' ? mates.filter(x => x.role !== 'L').map(x => { const q = cdCard(st, x.role); return { role: x.role, who: q.who, secret: q.secret, media: k.media && q.media && q.media.t === 'chart' ? null : med(q.media) }; }) : null };
+  }
+  async function cdSeal() {      // locks the cards for the pages they belong to; a card that hasn't changed is locked once
+    if (ROLE !== 'teacher' || !cdPriv) return; const st = cdNow(), c = st && (T.cd || {})[st.id]; if (!c || !c.sent) return;
+    if (T.ek && T.ek.p !== cdPub) await cdKeys();      // the lesson was taken over from another device, with its keys
+    for (const x of c.seats) { const pk = x.s !== 'T' && (RS[x.s] || {}).pk; if (!pk) continue; const card = cdFor(x.s), sg = pk + cdPub + JSON.stringify(card); if ((CDB[x.s] || {}).sg === sg) continue; try { CDB[x.s] = { sg, box: { p: cdPub, b: await seal(card, await cdKey(pk)) } }; } catch (e) { } }
+  }
+  function cdBoxes() { const st = ROLE === 'teacher' && cdNow(), c = st && (T.cd || {})[st.id]; if (!c || !c.sent) return []; return c.seats.filter(x => CDB[x.s] && (RS[x.s] || {}).pk && CDB[x.s].sg === RS[x.s].pk + cdPub + JSON.stringify(cdFor(x.s))).map(x => [x.s, CDB[x.s].box]); }
+  async function cdIn(d) {      // the student's page: opens its own card
+    if (!d) { if (CD.box) { CD.box = ''; CD.card = null; } return; } if (d.b === CD.box || !cdPriv) return; CD.box = d.b;
+    let card; try { card = await open(d.b, await cdKey(d.p)); } catch (e) { CD.box = ''; return; } if (CD.box !== d.b) return;
+    const a = S.ans[card.id]; if (!a || a.n !== String(card.n)) { S.ans[card.id] = { n: String(card.n) }; save('S', S); } CD.card = card; push(0); fillAll();      // a new deal starts with nothing ticked
+  }
+  const cdLeft = (st, c) => Math.max(0, st.min * 60 - (c.sent ? Math.floor((Date.now() - c.n) / 1000) : 0));
+  function cdBoard(st) {      // the page to share: no card before "Reveal all", and never a name
+    const c = cdSeats(st), role = [...new Set(c.seats.map(x => x.role))].filter(r => r !== 'L').sort();
+    return { id: st.id, sent: c.sent, left: cdLeft(st, c), groups: cdGroups(c).map(g => g.map(x => x.role)), all: c.reveal && c.sent ? role.map(r => { const q = cdCard(st, r), s = c.seats.find(x => x.role === r), m = q.media && JSON.parse(JSON.stringify(q.media)); if (m && st.diffs) { if (m.t === 'rep') m.on = st.diffs.map(d => d.k); if (m.t === 'spot') m.rings = st.diffs.map(d => (m.v === 'b' && d.b) || d.a); } return s && { role: r, who: q.who, secret: q.secret, media: m }; }) : null };
+  }
+  /* the pictures: fetched while the students wait, opened with the key on the card */
+  const CRAW = {}, CURL = {}, CSRC = {};
+  const cdFetch = f => CRAW[f] = CRAW[f] || (async () => { for (let i = 0; ; i++) try { const r = await fetch(f); if (!r.ok) throw 0; return new Uint8Array(await r.arrayBuffer()); } catch (e) { if (i > 3) { delete CRAW[f]; throw e; } await new Promise(z => setTimeout(z, 1200)); } })();
+  const cdUrl = (f, k) => CURL[f] = CURL[f] || (async () => { try { const raw = await cdFetch(f); return URL.createObjectURL(new Blob([await crypto.subtle.decrypt({ name: 'AES-GCM', iv: raw.slice(0, 12) }, await impKey(k), raw.slice(12))], { type: 'image/jpeg' })); } catch (e) { delete CURL[f]; throw e; } })();
+  const cdPics = root => $$('img[data-ef]:not([src])', root).forEach(i => { if (i._b) return; i._b = 1; cdUrl(i.dataset.ef, i.dataset.ek).then(u => { CSRC[i.dataset.ef] = u; i.src = u; }).catch(() => { i.alt = 'The picture could not be loaded. Please reload the page.'; i._b = 0; }); });
+  const cdAhead = st => (st.pics || []).forEach(f => cdFetch(f).catch(() => { }));
+  /* what a card can show: photos, two photos, a picture with differences, a report, a line chart, bars. Charts and reports are drawn from their numbers */
+  function cdMedia(m, o) {
+    if (!m) return ''; o = o || {}; const img = (s, alt) => '<img data-ef="' + esc(s.f) + '" data-ek="' + esc(s.k) + '"' + (CSRC[s.f] ? ' src="' + CSRC[s.f] + '"' : '') + ' width="1100" height="825" alt="' + esc(alt) + '">';
+    if (m.t === 'img') return '<div class="rk-pic">' + img(m.src, m.alt) + (m.flicker ? '<i class="rk-flick" style="--fx:' + m.flicker[0] + '%;--fy:' + m.flicker[1] + '%"></i>' : '') + '</div>';
+    if (m.t === 'two') return '<div class="rk-pic two">' + m.src.map((s, i) => img(s, m.alts[i])).join('') + '</div>';
+    if (m.t === 'spot') return '<div class="rk-pic spot"' + (o.live ? ' data-rkspot' : '') + '>' + img(m.src, m.alt) + (m.rings || []).map(b => '<i class="rk-ring" style="left:' + b[0] * 100 + '%;top:' + b[1] * 100 + '%;width:' + (b[2] - b[0]) * 100 + '%;height:' + (b[3] - b[1]) * 100 + '%"></i>').join('') + '<span data-rkdots></span></div>';
+    if (m.t === 'rep') return '<div class="rk-rep"><p class="rk-rh"><b>' + esc(m.head) + '</b> ' + esc(m.sub) + '</p>' + m.tiles.map(t => { const tag = o.live ? 'button' : 'div'; return '<' + tag + ' class="rk-tile' + ((m.on || []).includes(t.k) ? ' hit' : '') + '"' + (o.live ? ' type="button"' : '') + ' data-rktile="' + esc(t.k) + '"><span>' + esc(t.l) + '</span>' + (t.big ? '<strong>' + esc(t.big) + '</strong>' : '') + (t.bars ? '<span class="rk-bars">' + t.bars.map((b, i) => '<span><em>' + b + '</em><i style="height:' + b / Math.max(2.4, ...t.bars) * 41 + 'px"></i>' + esc(t.lab[i]) + '</span>').join('') + '</span>' : '') + (t.line ? '<svg viewBox="0 0 120 58" aria-hidden="true"><polyline points="' + t.line.map((r, i) => (14 + i * 42) + ',' + (58 - r * 6.4)).join(' ') + '"/></svg>' : '') + (t.sm ? '<strong class="sm">' + esc(t.sm) + '</strong>' : '') + '</' + tag + '>'; }).join('') + '</div>';
+    if (m.t === 'bars') { const top = Math.max(...m.v); return '<figure class="rk-week"><figcaption>' + esc(m.cap) + '</figcaption><div>' + m.v.map((v, i) => '<span' + (v === top ? ' class="top1"' : '') + '><b>' + v + '</b><i style="height:' + v / top * 62 + '%"></i>' + esc(m.lab[i]) + '</span>').join('') + '</div></figure>'; }
+    if (m.t === 'chart') {
+      const V = m.v, n = V.length, G0 = m.grid, st = G0[1] - G0[0], lo = G0[0] - st, f = 104 / (G0[G0.length - 1] - lo), X = i => 34 + i * (297 / (n - 1)), Y = v => 150 - (v - lo) * f;
+      const fit = (a, b) => { const xs = [...Array(b - a + 1)].map((_, i) => a + i), N = xs.length, mx = xs.reduce((p, q) => p + q) / N, my = xs.reduce((p, q) => p + V[q], 0) / N, k = xs.reduce((p, x) => p + (x - mx) * (V[x] - my), 0) / xs.reduce((p, x) => p + (x - mx) ** 2, 0); return [a, my + k * (a - mx), b, my + k * (b - mx)]; };
+      const tr = (d, c) => { if (!d) return ''; const q = fit(d[0], d[1]), dn = c === 'down'; return '<line class="tr ' + c + '" x1="' + X(q[0]) + '" y1="' + Y(q[1]) + '" x2="' + X(q[2]) + '" y2="' + Y(q[3]) + '"/><text class="tl" x="' + (dn ? X(d[1]) : X(d[0])) + '" y="' + (dn ? Y(V[d[1]]) + 24 : Y(q[1]) - 14) + '" text-anchor="' + (dn ? 'end' : 'start') + '">' + esc(d[2]) + '</text>'; };
+      return '<figure class="rk-chart" data-rkch="' + esc(JSON.stringify(V.map((v, i) => (m.names || m.lab)[i] + ': ' + v + ' ' + (m.unit || '')))) + '"><figcaption>' + esc(m.cap) + '</figcaption><output>' + (o.look ? '' : (tapping() ? 'Tap' : 'Point at') + ' a month to read its number') + '</output><svg viewBox="0 0 352 178" role="img" aria-label="' + esc(m.alt) + '">' + G0.map(v => '<line class="gr" x1="28" x2="340" y1="' + Y(v) + '" y2="' + Y(v) + '"/><text x="22" y="' + (Y(v) + 4) + '" text-anchor="end">' + v + '</text>').join('') +
+        '<polyline class="ln" pathLength="1" points="' + V.map((v, i) => X(i) + ',' + Y(v)).join(' ') + '"/>' + tr(m.up, 'up') + tr(m.down, 'down') + (m.mark || []).map(i => '<circle cx="' + X(i) + '" cy="' + Y(V[i]) + '" r="4"/><text class="v" x="' + X(i) + '" y="' + (Y(V[i]) - 9) + '" text-anchor="middle">' + V[i] + '</text>').join('') +
+        V.map((_, i) => (i % 2 ? '' : '<text x="' + X(i) + '" y="170" text-anchor="middle">' + esc(m.lab[i]) + '</text>') + '<rect class="hit" data-rkm="' + i + '" x="' + (X(i) - 13.5) + '" y="8" width="27" height="150"/>').join('') + '</svg></figure>';
+    }
+    return '';
+  }
+  ['pointerover', 'pointerdown'].forEach(n => document.addEventListener(n, e => { const h = e.target.closest && e.target.closest('[data-rkm]'), f = h && h.closest('.rk-chart'); if (f) $('output', f).textContent = JSON.parse(f.dataset.rkch)[h.dataset.rkm]; }));
+  const cdMarks = a => { try { return JSON.parse((a || {}).m || '[]'); } catch (e) { return []; } };
+  const cdDots = (root, a) => { const M = cdMarks(a), d = $('[data-rkdots]', root); if (d) { const h = M.map(p => '<i class="rk-dot" style="left:' + p[0] * 100 + '%;top:' + p[1] * 100 + '%"></i>').join(''); if (d._h !== h) { d._h = h; d.innerHTML = h; } } $$('[data-rktile]', root).forEach(t => { const on = M.includes(t.dataset.rktile); t.classList.toggle('on', on); if (t.tagName === 'BUTTON') t.setAttribute('aria-pressed', on); }); };
+  const cdRole = r => r === 'L' ? 'Listener' : 'Role ' + r;
+  function cdStudent(root, st) {      // the student's page, and the page to share
+    if (BOARD) { cdBoardPaint(root, st); return; }
+    const box = $('[data-cards]', root); if (!box) return; const c = CD.card && CD.card.id === st.id ? CD.card : null, a = S.ans[st.id] || {}; document.body.classList.toggle('dealt', !!c); if (!box._pre) { box._pre = 1; cdAhead(st); }
+    const h = !c ? '<div class="rk-wait"><b>Your card will appear here</b><p>Keep this page open. You can talk in the call as usual.</p></div>' : JSON.stringify(c);
+    if (box._h !== h) {
+      const fresh = c && box._n !== c.n, sc = $('.rk-text', box), y = sc && !fresh ? sc.scrollTop : 0, sayOn = !fresh && !!$('.rk-say[open]', box); box._h = h; box._n = c && c.n;
+      if (!c) box.innerHTML = h;
+      else {
+        const other = c.mates.filter(m => m.role !== 'L'), hear = c.mates.filter(m => m.role === 'L'), talk = c.role === 'L' ? 'You listen to ' + andList(other.map(m => m.name)) : 'You talk to ' + andList(other.map(m => m.name)) + (hear.length ? '. ' + hear[0].name + ' listens' : '');
+        box.innerHTML = '<article class="rk r' + c.role + ' m-' + (c.media ? c.media.t : 'none') + (c.rest ? ' rv' : '') + (fresh && moveOn() ? ' arrive' : '') + '"><header><div><b>' + cdRole(c.role) + '</b><h2>' + esc(c.who) + '</h2></div><p>' + esc(talk) + '</p></header><div class="rk-body">' + (c.media ? '<div class="rk-media">' + cdMedia(c.media, { live: !c.rest }) + '</div>' : '') + '<div class="rk-text">' +
+          (c.hint ? '<p class="rk-hint" role="status"><b>From your teacher, only to you</b> ' + esc(c.hint) + '</p>' : '') + '<p>' + esc(c.sit) + '</p><p class="rk-goal"><b>Your goal</b> ' + esc(c.goal) + '</p><button type="button" class="rk-secret" data-rksec><b>Only you know this</b><span></span></button>' +
+          (c.say ? '<details class="rk-say"' + (sayOn ? ' open' : '') + '><summary>Useful phrases</summary><p><b>Friendly</b> ' + esc(c.say[0]) + '</p><p><b>Firmer</b> ' + esc(c.say[1]) + '</p></details>' : '') + '</div></div><section class="rk-half r' + ((other[0] || {}).role || 'L') + 'h"><h3>' + (c.rest ? 'The other half' : c.role === 'L' ? 'What to listen for' : 'The other half: find it out by talking') + '</h3>' +
+          (c.rest ? c.rest.map(x => '<div class="rk-shown"><p><b>' + esc(x.who) + '</b> ' + esc(x.secret) + '</p>' + cdMedia(x.media) + '</div>').join('') : c.ask.map((q, i) => '<label><input type="checkbox" data-rkt="' + i + '"><span>' + esc(q) + '</span></label>').join('')) + '</section></article>';
+        if (fresh && !MIRROR) window.scrollTo(0, 0); const s2 = $('.rk-text', box); if (s2) s2.scrollTop = y;
+      }
+    }
+    if (!c) return; cdPics(box); const on = a.s === '1', sb = $('[data-rksec]', box); sb.setAttribute('aria-expanded', on); const t = on ? c.secret : (tapping() ? 'Tap' : 'Click') + ' to read. ' + (tapping() ? 'Tap' : 'Click') + ' again to hide.'; if ($('span', sb).textContent !== t) $('span', sb).textContent = t;
+    $$('[data-rkt]', box).forEach(i => { i.checked = a['t' + i.dataset.rkt] === '1'; }); if (!c.rest) cdDots($('.rk-media', box) || box, a);
+  }
+  if (ROLE === 'student' && !BOARD && !MIRROR) {
+    const put = (f, v) => { const id = CD.card.id; (S.ans[id] = S.ans[id] || {})[f] = v; save('S', S); push(0); fillAll(); }, my = () => S.ans[CD.card.id] || {};
+    document.addEventListener('change', e => { const i = e.target.closest('[data-rkt]'); if (i && CD.card) put('t' + i.dataset.rkt, i.checked ? '1' : ''); });
+    document.addEventListener('click', e => {
+      if (!CD.card || !e.target.closest) return; if (e.target.closest('[data-rksec]')) { put('s', my().s === '1' ? '' : '1'); return; }
+      const t = e.target.closest('button[data-rktile]'), p = e.target.closest('[data-rkspot]'), M = cdMarks(my());
+      if (t) { const k = t.dataset.rktile; put('m', JSON.stringify(M.includes(k) ? M.filter(x => x !== k) : [...M, k])); }
+      else if (p) { const r = p.getBoundingClientRect(), q = [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height].map(x => Math.round(x * 1000) / 1000), i = M.findIndex(m => Math.hypot(m[0] - q[0], m[1] - q[1]) < .06); if (i < 0) M.push(q); else M.splice(i, 1); put('m', JSON.stringify(M)); }
+    });
+  }
+  /* the page to share */
+  function cdBoardPaint(root, st) {
+    const box = $('[data-cards]', root), d = G.cdb && G.cdb.id === st.id ? G.cdb : null; if (!box || !d) return; if (!box._pre) { box._pre = 1; cdAhead(st); } CD.left = d.left; CD.at = gAt; CD.run = d.sent;
+    const h = d.all ? '<div class="rk-join j' + d.all.length + '">' + d.all.map(x => '<div class="r' + x.role + '"><h3>' + esc(x.who) + '</h3>' + cdMedia(x.media, { look: 1 }) + '<p>' + esc(x.secret) + '</p></div>').join('') + '</div>'
+      : '<div class="rk-pub"><p class="big">' + (d.sent ? 'Your card is on your own screen. Start talking.' : 'Open the lesson on your own screen and wait there for your card.') + '</p><ul>' + d.groups.filter(g => g.length > 1).map(g => '<li>' + g.map(r => '<span class="r' + r + '">' + (r === 'L' ? 'Listener' : r) + '</span>').join('') + '</li>').join('') + '</ul></div>';
+    const w = h + '<p class="rk-clock" data-rkclock></p>'; if (box._h !== w) { box._h = w; box.innerHTML = w; } cdPics(box); cdTick();
+  }
+  function cdTick() {
+    const e = $('[data-rkclock]', app); if (!e) return; let s; if (BOARD) s = Math.max(0, CD.left - (CD.run ? Math.floor((Date.now() - CD.at) / 1000) : 0)); else { const st = stageById(viewId); if (!st || st.type !== 'cards') return; s = cdLeft(st, cdOf(st)); }
+    const t = s ? mmss(s) : 'Time is up'; if (e.textContent !== t) e.textContent = t;
+  }
+  setInterval(cdTick, 1000);
+  /* the teacher's page: who gets which card, the four buttons, and the cards themselves behind a tick box */
+  const cdHit = (st, r, a) => { const m = cdCard(st, r).media, M = cdMarks(a); return !m || !st.diffs ? new Set() : new Set(st.diffs.filter(d => m.t === 'rep' ? M.includes(d.k) : M.some(p => { const b = (m.v === 'b' && d.b) || d.a; return p[0] >= b[0] && p[0] <= b[2] && p[1] >= b[1] && p[1] <= b[3]; })).map(d => d.k)); };
+  const cdAns = (st, c, k) => { const a = ((RS[k] || {}).ans || {})[st.id] || {}; return a.n === String(c.n) ? a : {}; };
+  function cdTeacher(root, st) {
+    const box = $('[data-cards]', root); if (!box || viewAs) return; if (!box._pre) { box._pre = 1; cdAhead(st); }
+    const c = cdSeats(st), L = roster().filter(onl), here = T.stage === st.id, sent = c.sent && here, see = cdSee === st.id, late = c.sent ? L.filter(k => !c.seats.some(x => x.s === k)) : [], gs = cdGroups(c), stu = c.seats.filter(x => x.s !== 'T');
+    const say = !L.length && !c.seats.length ? 'No student is connected yet.' : !sent ? (c.sent ? 'The students are on another task. Their cards come back when you send them here.' : 'Ready. Press Enter or Send cards.') : c.reveal ? 'Revealed. Everybody sees the other half.' : stu.length === 1 ? 'Sent. The card is out.' : 'Sent. ' + stu.length + ' cards are out.';
+    const btn = (id, l, dis, cl) => '<button type="button" class="btn' + (cl || '') + '" data-rkdo="' + id + '"' + (dis ? ' disabled' : '') + '>' + l + '</button>', tick = (id, l, on, ti) => '<label class="sw" title="' + ti + '"><input type="checkbox" data-rkset="' + id + '"' + (on ? ' checked' : '') + '> ' + l + '</label>';
+    const chart = Object.values(st.roles).some(r => r.media && r.media.t === 'chart'), many1 = L.length !== 1;
+    let h = '<div class="rk-ctl"><div class="rk-grp" role="group" aria-label="Who talks to whom">' + (L.length ? cdOpts(st, L.length).map(o => '<button type="button" class="chip' + (o[0] === c.grp ? ' on' : '') + '" data-rkgrp="' + o[0] + '">' + o[1] + '</button>').join('') : '') + '<span class="rk-clock" data-rkclock></span></div><div class="rk-btns">' + btn('send', c.sent ? 'Send again' : 'Send cards', !L.length, c.sent ? '' : ' pri') + btn('swap', 'Swap roles', c.seats.length < 2) + btn('back', 'Take cards back', !c.sent) + btn('reveal', c.reveal ? 'Hide again' : 'Reveal all', !sent) + '</div><p class="rk-stat" role="status">' + esc(say) + (late.length ? ' <b>' + esc(andList(late.map(cdName))) + ' joined later and has no card.</b> Press Send again.' : '') + '</p><div class="rk-tog">' +
+      tick('see', 'Show cards on my page', see, 'Off: the roles only, so the page can be shown. On: the cards with their secrets. It is off again after a reload.') + tick('phr', 'Useful phrases', c.phr, 'On: every card has two phrases to open') + (chart ? '<label class="sw">Trend lines <select data-rkset="trend">' + [['none', 'Hidden'], ['own', 'Each sees their own'], ['both', 'Everybody sees both']].map(o => '<option value="' + o[0] + '"' + (o[0] === c.trend ? ' selected' : '') + '>' + o[1] + '</option>').join('') + '</select></label>' : '') + '</div></div>';
+    const roles = [...new Set(c.seats.map(x => x.role))].sort((x, y) => 'ABCDEL'.indexOf(x) - 'ABCDEL'.indexOf(y));
+    h += '<div class="rk-cards">' + roles.map(r => {
+      const k = cdCard(st, r), who = c.seats.filter(x => x.role === r), solo = who.length === 1 && who[0].s !== 'T';
+      return '<article class="rk-t r' + r + '"' + (solo ? ' data-rkof="' + esc(who[0].s) + '"' : '') + '><header><b>' + cdRole(r) + '</b> ' + esc(andList(who.map(x => cdName(x.s)))) + '</header><h3>' + esc(k.who) + '</h3>' + (see ? cdMedia(cdTeachMedia(st, k.media, c), { look: 1 }) + '<p>' + esc(k.sit) + '</p><p><b>Goal</b> ' + esc(k.goal) + '</p><p><b>Secret</b> ' + esc(k.secret) + '</p>' : '') +
+        who.map(x => { if (x.s === 'T') return '<p class="rk-st">You play this one.' + (see ? '' : ' Tick \u201cShow cards on my page\u201d to read it.') + '</p>'; if (!sent) return '<p class="rk-st">' + esc(cdName(x.s)) + ' is waiting.</p>'; const a = cdAns(st, c, x.s), got = a.n, w = !onl(x.s) ? 'not connected' : !got ? 'the card is on its way' : a.s === '1' ? 'reading the secret' : 'has the card', t = k.ask.filter((_, i) => a['t' + i] === '1').length;
+          return '<div class="rk-who"><p class="rk-st"><i class="dot' + (onl(x.s) && got ? ' on' : '') + '"></i><b>' + esc(cdName(x.s)) + '</b>' + (gs.length > 1 ? ', group ' + x.g : '') + ': ' + w + (got ? ', ' + t + ' of ' + k.ask.length + ' ticked' : '') + '</p><button type="button" class="btn" data-rkhint="' + esc(x.s) + '" title="' + esc(see ? k.hint : 'Sends this student a short private hint') + '"' + (c.hints[x.s] ? ' disabled' : '') + '>' + (c.hints[x.s] ? 'Hint sent' : 'Send hint') + '</button></div>'; }).join('') + '</article>'; }).join('') + '</div>';
+    if (st.diffs && sent) {      // a difference counts when everybody in the group who has a picture has marked it
+      const G1 = gs.map(g => g.filter(x => x.s !== 'T' && cdCard(st, x.role).media)).filter(g => g.length).map(g => ({ g, f: g.map(x => cdHit(st, x.role, cdAns(st, c, x.s))) })), n = st.diffs.length, both = q => st.diffs.filter(d => q.f.every(s => s.has(d.k)));
+      h += '<div class="rk-found">' + G1.map(q => '<p><b>' + both(q).length + ' of ' + n + '</b> differences found' + (q.g.length > 1 ? ' by both, ' : ' by ') + esc(andList(q.g.map(x => cdName(x.s)))) + '</p>').join('') + (see ? '<ul>' + st.diffs.map(d => '<li><span>' + esc(d.n) + '</span>' + G1.map(q => q.g.map((x, i) => '<em class="r' + x.role + (q.f[i].has(d.k) ? ' y' : '') + '">' + x.role + (q.f[i].has(d.k) ? ' \u2713' : '') + '</em>').join('')).join('') + '</li>').join('') + '</ul>' : '') + '</div>';
+    }
+    if (box._h !== h) { const s = document.activeElement, k = s && box.contains(s) ? ['rkdo', 'rkset', 'rkgrp', 'rkhint'].map(n => s.dataset[n] && '[data-' + n + '="' + s.dataset[n] + '"]').find(Boolean) : ''; box._h = h; box.innerHTML = h; const f = k && $(k, box); if (f) f.focus({ preventScroll: true }); }
+    cdPics(box); if (see) $$('[data-rkof]', box).forEach(x => cdDots(x, cdAns(st, c, x.dataset.rkof))); cdTick();
+  }
+  const cdTeachMedia = (st, m, c) => { if (!m) return null; const o = { ...m }; if (o.t === 'chart') { const all = c.reveal || c.trend === 'both'; if (!(all || (c.trend === 'own' && m.tr === 'up'))) delete o.up; if (!(all || (c.trend === 'own' && m.tr === 'down'))) delete o.down; } return o; };
+  function cdDeal(st) { const c = cdOf(st), was = c.seats; if (c.sent) { c.sent = false; const L = roster().filter(onl); if (was.filter(x => x.s !== 'T').map(x => x.s).sort().join() === L.slice().sort().join()) c.sent = true; else { c.key = ''; cdSeats(st); } } else cdSeats(st); if (!c.seats.length) { c.sent = false; return; } c.n = Date.now(); c.sent = true; c.reveal = false; c.hints = {}; T.stage = st.id; T.closed = 0; clockOn(); commit(); }
+  if (ROLE === 'teacher') {
+    const here = () => { const s = stageById(viewId); return s && s.type === 'cards' && !viewAs && !finishing ? s : null; };
+    document.addEventListener('click', e => {
+      const b = e.target.closest && e.target.closest('[data-rkdo],[data-rkgrp],[data-rkhint]'), st = b && !b.disabled && here(); if (!st) return; const c = cdOf(st), d = b.dataset;
+      if (d.rkgrp) { if (d.rkgrp === c.grp && !c.sent) return; c.grp = d.rkgrp; c.sent = c.reveal = false; c.key = ''; commit(); }
+      else if (d.rkhint) { const x = c.seats.find(q => q.s === d.rkhint); if (x) c.hints[x.s] = cdCard(st, x.role).hint; commit(); }
+      else if (d.rkdo === 'send') cdDeal(st);
+      else if (d.rkdo === 'back') { c.sent = c.reveal = false; c.hints = {}; commit(); }
+      else if (d.rkdo === 'reveal') { c.reveal = !c.reveal; if (c.reveal) c.shown = 1; commit(); }
+      else if (d.rkdo === 'swap') { cdGroups(c).forEach(g => { const r = g.map(x => x.role); g.forEach((x, i) => { x.role = r[(i + 1) % r.length]; }); }); if (c.sent) cdDeal(st); else commit(); }
+    });
+    document.addEventListener('change', e => { const i = e.target.closest('[data-rkset]'), st = i && here(); if (!st) return; const k = i.dataset.rkset, c = cdOf(st); if (k === 'see') { cdSee = i.checked ? st.id : ''; fillAll(); } else { c[k] = k === 'trend' ? i.value : i.checked; commit(); } });
+    document.addEventListener('keydown', e => { if (e.key !== 'Enter' || e.repeat || e.defaultPrevented || e.ctrlKey || e.altKey || e.metaKey || $('#share') || $('dialog[open]')) return; const st = here(); if (!st || cdOf(st).sent || !roster().some(onl) || e.target.closest('button,a,select,textarea,summary,input')) return; e.preventDefault(); cdDeal(st); });
+  }
+  function cdReadable(st, a) {      // for the lesson record: which role the student had and what was found
+    const c = (T.cd || {})[st.id], x = c && c.seats.find(q => q.s === cur), o = {}; if (!x || !c.n) return o; const k = cdCard(st, x.role), now = a && a.n === String(c.n) ? a : {};
+    o.Role = (x.role === 'L' ? '' : x.role + ', ') + k.who; o['Ticked as found out'] = k.ask.filter((_, i) => now['t' + i] === '1').length + ' of ' + k.ask.length; if (st.diffs && k.media) o['Differences marked'] = cdHit(st, x.role, now).size + ' of ' + st.diffs.length; return o;
+  }
+
   /* ---------- student page ---------- */
   let joinSeen = false;
+  const NAME = '<label class="jn">Your first name <input id="jname" maxlength="24" autocomplete="given-name" autocapitalize="words" spellcheck="false"></label>';
   function waitHtml(joined) {      // before the first stage: the cover, with the Join button or "You are in" (the teacher's "Student view" shows the same)
     const cv = coverStage();
     if (joined) return cv ? '<section class="stage cover">' + coverHtml(cv, '<p class="cvsmall cvin">You are in. Your teacher will open the first task.</p>') + '</section>'
         : '<div class="gate"><h1>' + esc(UNIT.title) + '</h1><p class="sub">You are in. Your teacher will open the first task.</p></div>';
-    return cv ? '<section class="stage cover">' + coverHtml(cv, '<p class="cvgo"><button class="btn pri big" id="join">Join the lesson</button></p><p class="cvsmall">Your teacher can see what you type on this page while the lesson is on.</p>') + '</section>'
-        : '<div class="gate"><p class="kick">' + esc(UNIT.level) + ' · ' + UNIT.minutes + ' minutes</p><h1>' + esc(UNIT.title) + '</h1><p class="sub">' + esc(UNIT.subtitle) + '</p><button class="btn pri big" id="join">Join the lesson</button><p class="small">Your teacher can see what you type on this page while the lesson is on.</p></div>';
+    return cv ? '<section class="stage cover">' + coverHtml(cv, NAME + '<p class="cvgo"><button class="btn pri big" id="join">Join the lesson</button></p><p class="cvsmall">Your teacher can see what you type on this page while the lesson is on.</p>') + '</section>'
+        : '<div class="gate"><p class="kick">' + esc(UNIT.level) + ' · ' + UNIT.minutes + ' minutes</p><h1>' + esc(UNIT.title) + '</h1><p class="sub">' + esc(UNIT.subtitle) + '</p>' + NAME + '<button class="btn pri big" id="join">Join the lesson</button><p class="small">Your teacher can see what you type on this page while the lesson is on.</p></div>';
   }
   function paintStudent() {
-    const st = stageById(G.stage); if (!S.joined || !isGame(st)) playMode(false);
+    if (BOARD) boardTools(); if (HOME) { homeSync(); if (!S.joined || !G.stage) { homeList(); return; } }
+    const st = stageById(G.stage); if (!S.joined || !isGame(st)) playMode(false); if (!S.joined || !st || st.type !== 'cards') document.body.classList.remove('dealt');
     if (!S.joined) {
-      showVideo(false);
+      showVideo(false); if ($('#jname', app)) return;      // the name is being typed: leave the page alone
       app.innerHTML = waitHtml(false);
-      $('#join').onclick = () => { S.joined = true; save('S', S); ytLoad(); push(); paint(); };
+      const jn = $('#jname'); jn.value = S.name || ''; jn.onkeydown = e => { if (e.key === 'Enter') $('#join').click(); };
+      $('#join').onclick = () => { S.name = jn.value.trim(); S.joined = true; save('S', S); ytLoad(); push(); paint(); };
       return;
     }
     if (!st) {
       showVideo(false);
-      app.innerHTML = waitHtml(true); return;
+      app.innerHTML = BOARD ? boardCover() : waitHtml(true); if (BOARD) boardWire(); return;
     }
     const cur = $('.stage', app);
     if (!cur || cur.dataset.stage !== st.id) {
+      if (st.start && !S.ans[st.id] && !MIRROR && !BOARD) { S.ans[st.id] = { ...st.start }; save('S', S); push(0); }      // answers from an earlier lesson
       app.innerHTML = stageHtml(st, 'student'); showVideo(st.type === 'video'); window.scrollTo(0, 0);
       const stage = $('.stage', app);
+      // bullet points: every line begins with a bullet by itself
+      const bul = (t, v, at) => { t.value = v; t.setSelectionRange(at, at); t.dispatchEvent(new Event('input', { bubbles: true })); };
+      stage.addEventListener('focusin', e => { const t = e.target; if (t.dataset.bul !== undefined && !t.readOnly && !t.value) { t.value = '\u2022 '; t.setSelectionRange(2, 2); } });      // only on the screen: a click into the box is not an answer yet
+      stage.addEventListener('focusout', e => { const t = e.target; if (t.dataset.bul !== undefined && !t.readOnly && t.value && !t.value.replace(/[\s\u2022]/g, '')) bul(t, '', 0); });
+      stage.addEventListener('beforeinput', e => { const t = e.target; if (t.dataset.bul === undefined || t.readOnly || !/^insert(LineBreak|Paragraph)$/.test(e.inputType)) return; e.preventDefault(); const a = t.selectionStart, v = t.value; if (/(^|\n)\u2022 ?$/.test(v.slice(0, a))) return; bul(t, v.slice(0, a) + '\n\u2022 ' + v.slice(t.selectionEnd), a + 3); });
       stage.addEventListener('input', e => {
         const f = e.target.dataset.f; if (!f) return;
-        (S.ans[st.id] = S.ans[st.id] || {})[f] = e.target.value; save('S', S); push(60); fillAll();
+        (S.ans[st.id] = S.ans[st.id] || {})[f] = e.target.value; save('S', S); push(60); fillAll(); if (BOARD) boardFoot(st);
       });
+      if (BOARD) stage.addEventListener('click', () => setTimeout(() => boardFoot(st), 0));
       if (isGame(st)) gmWire(stage, st);
+      if (st.type === 'bank') stage.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('[data-bg]')) { e.preventDefault(); e.target.click(); } });
       stage.addEventListener('click', e => {
         const gb = e.target.closest('[data-g]'); if (gb) { if (!gb.disabled) gmClick(st, gb); return; }
         const pk = e.target.closest('.pick[data-show]'), pop = $('.opts.pop', stage);
@@ -1489,15 +2042,30 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
           if (was && !e.target.closest('.optrow.open')) { was.classList.remove('open'); $$('.gapsp', stage).forEach(x => x.remove()); }
           if (row && row !== was && pk.dataset.show !== '0') {
             row.classList.add('open');
-            const sp = document.createElement('span'); sp.className = 'gapsp'; pk.closest('.g').after(sp);
+            const sp = document.createElement('span'); sp.className = 'gapsp'; (pk.closest('.nb') || pk.closest('.g')).after(sp);
             sp.style.height = (pk.offsetHeight + row.offsetHeight + 22) + 'px';
             const sr = stage.getBoundingClientRect(), pr = pk.getBoundingClientRect(), zz = stage.offsetWidth ? sr.width / stage.offsetWidth : 1;
             row.style.top = ((pr.bottom - sr.top) / zz + 8) + 'px';
             return;
           }
         }
+        if (st.type === 'bank') {
+          const box = $('.bank', stage), gap = e.target.closest('[data-bg]'), let1 = e.target.closest('[data-bl]'), on = $('.bgap.on', stage);
+          const turnOn = g => { $$('.bgap.on', stage).forEach(x => x.classList.remove('on')); $$('[data-bl].here', stage).forEach(x => x.classList.remove('here')); if (g) { g.classList.add('on'); const L = (S.ans[st.id] || {})[g.dataset.bg], b = L && $('[data-bl="' + L + '"]', stage); if (b) b.classList.add('here'); } };
+          if (gap && !gap.classList.contains('shut')) { const same = gap === on && box.classList.contains('open'); turnOn(same ? null : gap); box.classList.toggle('open', !same); if (!same && getComputedStyle($('.blist', stage)).position === 'fixed') gap.scrollIntoView({ block: 'start', behavior: 'smooth' }); return; }
+          if (e.target.closest('[data-bclose]')) { box.classList.remove('open'); turnOn(null); return; }
+          if (let1 && !let1.disabled) {
+            const a4 = (S.ans[st.id] = S.ans[st.id] || {}), gaps = $$('[data-bg]', stage), L = let1.dataset.bl, to = on || gaps.find(g => !a4[g.dataset.bg]); if (!to) return; const f = to.dataset.bg;
+            if (a4[f] === L) a4[f] = ''; else { for (const k of Object.keys(a4)) if (a4[k] === L) a4[k] = ''; a4[f] = L; }      // each letter fits one gap only
+            save('S', S); push(0); fillAll(); box.classList.remove('open');
+            turnOn(getComputedStyle($('.blist', stage)).position === 'fixed' || !a4[f] ? (a4[f] ? null : to) : gaps.slice(gaps.indexOf(to) + 1).find(g => !a4[g.dataset.bg]) || null); return;
+          }
+        }
+        if (e.target.closest('[data-jump]')) { const q = $('.rq', stage), t = $('.pass', stage); (q.getBoundingClientRect().top > innerHeight * .6 ? q : t).scrollIntoView({ block: 'start', behavior: 'smooth' }); return; }
         const ch = e.target.closest('button[data-pick]');
         if (ch) { if (ch.disabled || S.sub[st.id] || G.ended[st.id]) return; const a2 = (S.ans[st.id] = S.ans[st.id] || {}); a2[ch.dataset.pick] = a2[ch.dataset.pick] === ch.dataset.w ? '' : ch.dataset.w; save('S', S); push(0); fillAll(); return; }
+        const rk = e.target.closest('button[data-rk]');
+        if (rk) { if (rk.disabled) return; const a4 = (S.ans[st.id] = S.ans[st.id] || {}), f = rk.dataset.rk, L = rankOf(a4[f]), i = rk.dataset.i; a4[f] = (L.includes(i) ? L.filter(x => x !== i) : [...L, i]).join(','); save('S', S); push(0); fillAll(); return; }
         const od = e.target.closest('button[data-ord]');
         if (od) {
           if (od.disabled) return; const a3 = (S.ans[st.id] = S.ans[st.id] || {}), id = od.dataset.ord;
@@ -1505,23 +2073,31 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
           else a3[id] = String(Object.keys(a3).filter(k => a3[k]).length + 1);
           save('S', S); push(0); fillAll(); return;
         }
+        const xb = e.target.closest('button[data-x]');
+        if (xb) {      // "Incorrect": asks for the extra word; pressed again it takes the choice back
+          if (xb.disabled) return; const id = xb.dataset.x, a5 = (S.ans[st.id] = S.ans[st.id] || {}), x5 = ((S.xw = S.xw || {})[st.id] = S.xw[st.id] || {}), was = xb.classList.contains('sel');
+          a5[id] = ''; if (was) delete x5[id]; else x5[id] = 1; save('S', S); push(0); fillAll(); return;
+        }
         const b = e.target.closest('button[data-f]'); if (!b || b.disabled) return;
+        if (st.type === 'lines') { const x6 = ((S.xw = S.xw || {})[st.id] = S.xw[st.id] || {}); if (b.dataset.v === '\u2713') delete x6[b.dataset.f]; else x6[b.dataset.f] = 1; }
         const op = b.closest('.optrow.open'); if (op) setTimeout(() => { op.classList.remove('open'); $$('.gapsp', stage).forEach(x => x.remove()); }, 250);
         const a = (S.ans[st.id] = S.ans[st.id] || {}); a[b.dataset.f] = a[b.dataset.f] === b.dataset.v ? '' : b.dataset.v; save('S', S); push(0); fillAll();
       });
     }
     if (st.type === 'video') showVideo(!!(G.video || {}).own);
+    if (BOARD) { boardFoot(st); const tb = $('[data-tr]', app); if (tb) tb.innerHTML = G.tr[st.id] ? '<details class="tr" open><summary>Transcript</summary><p>' + esc(G.tr[st.id]) + '</p></details>' : ''; fillAll(); return; }
     const stage = $('.stage', app), ended = !!G.ended[st.id], sub = !!S.sub[st.id], foot = $('[data-foot]', stage), m = G.marks[st.id];
     let fh = '';
     if (ended) fh = '<span class="tag end">Task ended · answers shown</span>';
     else if (OPEN.includes(st.type)) fh = sub
       ? '<span class="tag done">\u2713 Sent</span><button type="button" class="btn" id="unsub">Change my answer</button>'
       : '<button type="button" class="btn pri" id="submit">Send</button>';
-    else if (st.type === 'video') fh = (G.video || {}).own ? '' : '<span class="tag">' + ((G.video || {}).playing ? 'Your teacher is playing the video. Watch it in the call.' : 'Your teacher will play the video in the call.') + '</span>';
+    else if (st.type === 'video') fh = (G.video || {}).own ? '' : '<span class="tag">' + ((G.video || {}).playing ? 'Your teacher is playing the video. Watch the shared screen.' : 'Your teacher will play the video on the shared screen.') + '</span>';
     else if (st.keysless || !EXAM.includes(st.type)) fh = '';
     else if (sub) fh = '<span class="tag">\u2713 Sent</span>';
     else fh = '<button type="button" class="btn pri" id="submit">Send</button>';
     if (m && (sub || ended)) fh += '<span class="score">Score: ' + m.got + ' / ' + m.max + '</span>';
+    if (HOME) { homeFoot(st, foot); fillAll(); return; }
     foot.innerHTML = fh;
     const sb = $('#submit', foot); if (sb) sb.onclick = () => { S.sub[st.id] = true; save('S', S); push(0); paint(); };
     const ub2 = $('#unsub', foot); if (ub2) ub2.onclick = () => { S.sub[st.id] = false; save('S', S); push(0); paint(); };
@@ -1540,14 +2116,130 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
     }
     fillAll();
   }
+  /* ---------- homework: the student alone ---------- */
+  const HT = !HOME ? [] : (() => { const all = UNIT.stages.filter(x => x.type !== 'cover'), w = (H.get('do') || '').split(',').filter(Boolean), some = all.filter(x => w.includes(x.id)); return some.length ? some : all; })();      // do=l1,l2 in the link: only these tasks
+  function homeSync() {      // the part of the teacher's page: marks and key, for tasks that were submitted
+    if (S.at && !HT.some(x => x.id === S.at)) S.at = null; G.stage = S.joined ? S.at || null : null; G.marks = {}; G.keys = {}; G.rules = {};
+    for (const st of HT) if (S.sub[st.id] && marked(st)) { R = { ...blank(), ans: S.ans }; G.marks[st.id] = mark(st); G.keys[st.id] = Object.fromEntries(Object.entries(st.keys).map(([f, k]) => [f, k[0]])); if (st.rule) G.rules[st.id] = st.rule; }
+  }
+  const HW = HOME && UNIT.homework || {}, TRY = HOME && !!H.get('try');      // try=1: the teacher looks at it, nothing is recorded
+  if (HOME && HW.show) { S.name = HW.show; S.joined = true; }
+  const homeGo = id => { S.at = id; save('S', S); app.innerHTML = ''; paint(); window.scrollTo(0, 0); };
+  function homeState(st) { const m = G.marks[st.id], a = S.ans[st.id] || {}; return S.sub[st.id] ? '<em class="hdone">\u2713 ' + (m ? m.got + ' / ' + m.max : 'Submitted') + '</em>' : Object.values(a).some(v => String(v || '').trim()) ? '<em class="hopen">Started</em>' : ''; }
+  function homeList() {
+    showVideo(false); const jn0 = $('#jname', app); if (jn0 && !S.joined) return;
+    const left = HT.filter(x => !S.sub[x.id]).length;
+    app.innerHTML = '<section class="stage homel"><p class="kick">Homework</p><h1>' + esc(UNIT.title) + '</h1><p class="sub">' + esc(UNIT.subtitle) + '</p>' +
+      (S.joined ? '<p class="instr">' + (left ? esc(S.name) + ', choose a task. You can stop and come back later: your answers are saved on this device.' : 'Well done, ' + esc(S.name) + '. You have submitted ' + (HT.length > 1 ? 'every task.' : 'your homework.')) + (HW.show ? '' : ' <button type="button" class="lk" id="hName">Not ' + esc(S.name) + '?</button>') + '</p><ol class="hlist">' + HT.map(x => '<li><button type="button" class="btn" data-hgo="' + x.id + '"><span>' + numB(x) + esc(x.nav) + '</span>' + homeState(x) + '</button></li>').join('') + '</ol><div data-hsend></div>'
+        : NAME + '<p class="hmiss" hidden>Please write your name first.</p><p><button type="button" class="btn pri big" id="hStart">Start</button></p><p class="small">Submit each task when you are ready. Then you see your score and the answers, and your result goes to your teacher.</p>') + '</section>';
+    if (!S.joined) { const jn = $('#jname'), go = () => { const n = jn.value.trim(); if (!n) { $('.hmiss', app).hidden = false; jn.focus(); return; } S.name = n; S.joined = true; save('S', S); app.innerHTML = ''; if (HT.length === 1) homeGo(HT[0].id); else paint(); }; jn.value = S.name || ''; jn.onkeydown = e => { if (e.key === 'Enter') go(); }; $('#hStart').onclick = go; return; }
+    $$('[data-hgo]', app).forEach(b => b.onclick = () => homeGo(b.dataset.hgo)); if ($('#hName')) $('#hName').onclick = () => { S.joined = false; S.at = null; save('S', S); app.innerHTML = ''; paint(); }; homeSay();
+  }
+  function homeEmpty(st) { const a = S.ans[st.id] || {}, no = f => !String(a[f] || '').trim(); return !st.keys ? (no('w') ? 1 : 0) : Object.keys(st.keys).filter(f => st.type === 'two' ? parts(st, f).some(no) : no(f)).length; }
+  function homeFoot(st, foot) {
+    const i = HT.indexOf(st), nx = HT.slice(i + 1).concat(HT.slice(0, i)).find(x => !S.sub[x.id]), sub = !!S.sub[st.id], m = G.marks[st.id];
+    foot.innerHTML = (sub && !m ? '<div class="hfoot"><button type="button" class="btn pri" id="hCopy">Copy my text</button><span>Then paste it into an email to your teacher.</span></div>' : '') + '<div class="hfoot">' + (sub ? (m ? '<span class="score">Score: ' + m.got + ' / ' + m.max + '</span>' : '<span class="tag done">\u2713 Submitted</span>') + '<span data-hsend></span>' : '<button type="button" class="btn pri big" id="hSubmit">Submit</button><span class="hmiss" hidden></span>') + '</div><div class="hfoot"><button type="button" class="btn" id="hAll">\u2039 All tasks</button>' +
+      (sub ? '<button type="button" class="btn" id="hAgain">' + (m ? 'Do this task again' : 'Change my text') + '</button>' : '') + (nx && nx !== st ? '<button type="button" class="btn' + (sub ? ' pri' : '') + '" id="hNext">Next: ' + esc(nx.nav) + ' \u203a</button>' : '') + '</div>';
+    const bd = $('.body', app); let top = $('.hres', app); if (sub && bd && !top) { top = document.createElement('div'); top.className = 'hres'; bd.before(top); } if (top) { if (sub) top.innerHTML = '<b>' + (m ? 'Score: ' + m.got + ' / ' + m.max : '\u2713 Submitted') + '</b><span data-hsend></span>'; else top.remove(); }
+    const hc = $('#hCopy', foot); if (hc) hc.onclick = () => homeCopy(hc, homeText(st)); $('#hAll', foot).onclick = () => homeGo(null); const n = $('#hNext', foot); if (n) n.onclick = () => homeGo(nx.id); homeSay();
+    const ag = $('#hAgain', foot); if (ag) ag.onclick = () => { S.sub[st.id] = false; if (m) { S.ans[st.id] = {}; if (S.xw) delete S.xw[st.id]; } homeGo(st.id); };
+    const sb = $('#hSubmit', foot); if (sb) sb.onclick = () => {
+      const e = homeEmpty(st), ms = $('.hmiss', foot);
+      if (e && !sb.dataset.sure) { ms.hidden = false; if (!st.keys) { ms.textContent = 'Write your text first.'; return; } sb.dataset.sure = 1; sb.textContent = 'Submit anyway'; ms.textContent = e === 1 ? 'One answer is still empty.' : e + ' answers are still empty.'; return; }
+      S.sub[st.id] = true; S.tries = S.tries || {}; S.tries[st.id] = (S.tries[st.id] || 0) + 1; homeSync(); S.outAt = Date.now(); homeRow(st); save('S', S); app.innerHTML = ''; paint(); window.scrollTo(0, 0); homeSend();
+    };
+  }
+  // the word "Homework" and the task are what the email agent looks for before it has a text reviewed (homework_queue.json)
+  const homeText = st => 'Homework: ' + (HW.paper || UNIT.title) + ', ' + st.nav + '\n\n' + ((S.ans[st.id] || {}).w || '').trim() + '\n\n---\nThe task: ' + [st.instr].concat((st.texts || []).map(t => [t.h, t.p].filter(Boolean).join('\n'))).filter(Boolean).join('\n\n');
+  async function homeCopy(b, t) { let ok = false; try { await navigator.clipboard.writeText(t); ok = true; } catch (e) { const x = document.createElement('textarea'); x.value = t; document.body.appendChild(x); x.select(); try { ok = document.execCommand('copy'); } catch (e2) { } x.remove(); } b.textContent = ok ? '\u2713 Copied' : 'Please select the text and copy it'; }
+  function homeRow(st) {      // one marked task = one practice test in the Course Tests app: the answers in the order of the key, as the student saw them. A text has no score and stays here
+    if (TRY || !HW.exec || !marked(st)) return; const a = S.ans[st.id] || {};
+    const say = f => { const v = st.type === 'two' ? (parts(st, f).some(p => a[p]) ? parts(st, f).map(p => (a[p] || '').trim()).join(' \u2026 ') : '') : a[f]; if (!v) return ''; if (st.type === 'bank') { const b = st.bank.find(x => x[0] === v); return b ? b[0] + ') ' + b[1] : v; } if (st.type === 'choice' || st.type === 'focus') return st.items.find(x => x.id === f).options['ABCD'.indexOf(v)] || ''; return String(v).trim().replace(/[.,;:!?]+$/, ''); };
+    (S.out = S.out || []).push({ id: S.sid + '-' + st.id + '-' + S.tries[st.id], test: HW.prefix + '-' + st.id, nav: st.nav, score: G.marks[st.id].got + ' / ' + G.marks[st.id].max, answers: [Object.keys(st.keys).map(say)] });
+  }
+  let hwTo = null, hwFrame = 0;
+  function homeSay() {
+    const q = S.out || [], n = q.length, busy = n && Date.now() - (S.outAt || 0) < 35000, t = TRY ? 'Trial: nothing is recorded' : n ? busy ? 'Sending to your teacher \u2026' : 'Not sent to your teacher yet. This page tries again by itself; please keep it open.' : Object.keys(S.sub).some(k => { const x = HT.find(y => y.id === k); return S.sub[k] && x && marked(x); }) ? '\u2713 Sent to your teacher' : '';
+    const here = S.at && HT.find(x => x.id === S.at), txt = here && !marked(here);
+    $$('[data-hsend]', app).forEach(e => { e.className = 'hsend' + (n && !busy ? ' wait' : ''); e.textContent = txt && !TRY ? '' : t; if (n && !busy && !txt) { const b = document.createElement('button'); b.type = 'button'; b.className = 'lk'; b.textContent = 'Copy my results'; b.title = 'You can paste them into an email to your teacher'; b.onclick = () => homeCopy(b, UNIT.title + '\n' + q.map(r => r.nav + ': ' + r.score).join('\n')); e.append(' ', b); } });
+  }
+  function homeSend() {      // through a small page of the Course Tests app in a hidden frame: it marks the answers, writes the row in the Practice log and says so. Only then does the row leave the queue
+    homeSay(); const q = S.out || []; if (!q.length || TRY || !HW.exec) return; if (navigator.onLine === false) return;
+    if (!hwTo) { if (Date.now() - hwFrame < 40000) return; hwFrame = Date.now(); const o = $('#hwFrame'); if (o) o.remove(); const f = document.createElement('iframe'); f.id = 'hwFrame'; f.title = 'Sending'; f.setAttribute('aria-hidden', 'true'); f.tabIndex = -1; f.src = HW.exec + '?p=' + HW.page + '&course=' + HW.course; document.body.appendChild(f); return; }
+    if (Date.now() - (q[0].sent || 0) < 180000) return; q[0].sent = Date.now(); save('S', S);      // one at a time, and no second try for three minutes, not even after a reload: every row the app writes counts as an attempt
+    hwTo.w.postMessage({ hw: 'row', id: q[0].id, course: HW.course, student: HW.student || S.name, test: q[0].test, answers: q[0].answers }, hwTo.o);
+  }
+  if (HOME) window.addEventListener('message', e => {
+    const d = e.data; if (!d || !d.hw || !/^https:\/\/[\w-]+\.googleusercontent\.com$/.test(e.origin)) return;
+    if (d.hw === 'ready') { hwTo = { w: e.source, o: e.origin }; homeSend(); }
+    if (d.hw === 'done') { S.out = (S.out || []).filter(r => r.id !== d.id); S.outAt = Date.now(); save('S', S); homeSay(); homeSend(); }
+    if (d.hw === 'fail') { const x = (S.out || []).find(z => z.id === d.id); if (x) { x.sent = Date.now() - 150000; save('S', S); } homeSay(); }      // refused: again in half a minute
+  });
+  if (HOME) { setInterval(homeSend, 20000); window.addEventListener('online', homeSend); setTimeout(homeSend, 1500); setInterval(homeSay, 5000); }
+
+  /* ---------- the page to share ---------- */
+  function boardFoot(st) {
+    const f = $('[data-foot]', app); if (!f || !hasAns(st) || isGame(st)) { if (f) f.innerHTML = ''; return; }
+    const own = !BSH.sid && Object.values(B.ans[st.id] || {}).some(v => String(v || '').trim()), h = (BSH.sid ? '<span class="tag">Answers from one of you</span>' : '') + (own ? '<button type="button" class="btn" id="bClear">Clear this page</button>' : '');
+    if (f._h === h) return; f._h = h; f.innerHTML = h; const c = $('#bClear', f); if (c) c.onclick = () => { delete B.ans[st.id]; save('B', B); paint(); };
+  }
+  function boardCover() {
+    const live = Date.now() - gAt < 12000, x = live ? '' : '<p class="cvgo"><button type="button" class="btn pri big" data-panel="top">Open the private panel</button></p><p class="cvsmall"><button type="button" class="lk" data-panel="win">Open it as an ordinary window</button></p>', cv = coverStage();
+    return cv ? '<section class="stage cover">' + coverHtml(cv, x) + '</section>' : '<div class="gate"><h1>' + esc(UNIT.title) + '</h1>' + x + '</div>';
+  }
+  const boardWire = () => $$('[data-panel]').forEach(b => b.onclick = () => panelOpen(b.dataset.panel === 'win'));
+  let panelWin = null, panelGone = false;
+  // Chrome allows one window on top. Meet opens its own when sharing starts, and ours is closed: the next click or key on this page brings it back (not when another device, such as the phone, leads the lesson).
+  if (BOARD) ['click', 'keydown'].forEach(n => document.addEventListener(n, e => { if (!panelGone || G.closed || Date.now() - gAt < 12000 || (e.target.closest && e.target.closest('[data-panel]')) || ['Escape', 'Control', 'Alt', 'Shift', 'Meta', 'Tab'].includes(e.key)) return; panelGone = false; panelOpen(false); }, true));
+  async function panelOpen(ordinary) {
+    if (!kTeach) return; if (panelWin && !panelWin.closed) { try { panelWin.focus(); } catch (e) { } if (Date.now() - gAt < 9000) return; }
+    panelGone = false; ytLoad(); const url = new URL('teacher.html', location.href.split(/[?#]/)[0]).href + '?panel#r=' + room + '&k=' + kRoom + '&t=' + kTeach + '&panel=1', h = Math.max(520, Math.min(940, screen.availHeight - 80));
+    if (!ordinary && window.documentPictureInPicture) try {      // a small window that stays on top of all others and is not part of the shared window
+      const w = await window.documentPictureInPicture.requestWindow({ width: 480, height: h }); panelWin = w; w.document.title = 'Private panel'; w.document.body.style.cssText = 'margin:0;height:100vh;overflow:hidden;background:#FBF8F3';
+      const f = w.document.createElement('iframe'); f.src = url; f.title = 'Private panel'; f.allow = 'autoplay; clipboard-write'; f.style.cssText = 'border:0;width:100%;height:100%;display:block'; w.document.body.appendChild(f);
+      w.addEventListener('pagehide', () => { if (panelWin !== w) return; panelWin = null; panelGone = true; gAt = Math.min(gAt, Date.now() - 12001); boardStatus(); }); return;
+    } catch (e) { }
+    panelWin = window.open(url, 'gcpanel' + room, 'popup,width=500,height=' + h);
+  }
+  function boardTools() {
+    let t = $('#topTools'); if (!t) { t = document.createElement('span'); t.id = 'topTools'; t.className = 'toptools'; $('.top').insertBefore(t, $('.ctl')); }
+    const i = UNIT.stages.findIndex(x => x.id === G.stage), h = '<button type="button" class="btn" id="shareBtn">Student link</button>' + (gAt ? '<span class="pg"><button type="button" class="btn" data-bgo="-1" title="Previous task"' + (i > 0 ? '' : ' disabled') + '>\u2039</button><b class="cnt">' + cntOf(UNIT.stages[i]) + '</b><button type="button" class="btn" data-bgo="1" title="Next task"' + (i < UNIT.stages.length - 1 ? '' : ' disabled') + '>\u203A</button></span>' : '');
+    if (t._h === h) return; t._h = h; t.innerHTML = h; $('#shareBtn').onclick = shareOpen; $$('[data-bgo]', t).forEach(b => b.onclick = () => sendMsg({ type: 'c', cmd: 'go', d: +b.dataset.bgo, id: Date.now() }));
+  }
+  function boardStatus() {      // the panel was closed: the task stays, and one button brings the panel back
+    const lost = Date.now() - gAt > 12000; if (!stageById(G.stage)) { const has = !!$('[data-panel]', app); if (has !== lost) { app.innerHTML = boardCover(); boardWire(); } }
+    let b = $('#twice'); const want = lost && !!stageById(G.stage);
+    if (want && !b) { b = document.createElement('div'); b.id = 'twice'; b.className = 'twice'; b.innerHTML = 'The panel is closed. <button type="button" class="btn" data-panel="top">Open the panel</button><button type="button" class="btn" data-panel="win">Open it as an ordinary window</button>'; document.body.insertBefore(b, $('#videoHost')); boardWire(); } else if (!want && b) b.remove();
+  }
+
   function flash() { document.body.classList.remove('flash'); void document.body.offsetWidth; document.body.classList.add('flash'); window.scrollTo({ top: 0, behavior: 'smooth' }); }
 
-  let notesOpen = false, finishing = false;
+  let notesOpen = false, finishing = false, chkLive = false; const typedAt = {};      // chkLive is never saved: the page always opens without it
+  function liveMarks(st) {      // the marks of what the student has answered so far. A typed answer counts as wrong only when it hasn't changed for 2.5 seconds
+    const m = mark(st), a = R.ans[st.id] || {}, o = { ...m, f: {} };
+    for (const f of Object.keys(m.f)) {
+      const v = st.type === 'two' ? parts(st, f).map(p => String(a[p] || '').trim()) : [String(a[f] || '').trim()]; if (v.some(x => !x)) continue;
+      const id = cur + st.id + f, s = v.join('|'), t = typedAt[id]; if (!t || t.s !== s) typedAt[id] = { s, at: Date.now() };
+      if (m.f[f] > 0 || !['gaps', 'kwt', 'two'].includes(st.type) || Date.now() - typedAt[id].at > 2500) o.f[f] = m.f[f];
+    }
+    return o;
+  }
+  /* ---------- the header never takes more than two lines. Step 1: everything flows on, and the connection pill moves up beside the clock;
+     2: smaller buttons, no title; 3: the tools stay on one line that can be moved sideways ---------- */
+  const hf = { w: 0, key: '', lv: 0 };
+  function headFit(again) {
+    const top = $('.top'); if (!top || PANEL || BOARD || MIRROR) return;
+    const key = top.textContent.replace(/\d/g, ''), w = innerWidth; if (!again && key === hf.key && w === hf.w) return;
+    if (again || w !== hf.w) hf.lv = 0; hf.key = key; hf.w = w;      // the step only goes up while the window keeps its width, so nothing jumps about when a student comes or goes
+    const lines = () => { const ys = []; for (const e of $$('.logo,.unit,.menu,.btn,.sw,.ctl button,.net,.clock,.recsign', top)) { const b = e.getBoundingClientRect(), y = b.top + b.height / 2; if (b.width && b.height && !ys.some(z => Math.abs(z - y) < 12)) ys.push(y); } return ys.length; };
+    for (;; hf.lv++) { for (const k of [1, 2, 3]) top.classList.toggle('fit' + k, hf.lv >= k); if (hf.lv === 3 || lines() <= 2 && top.scrollWidth <= top.clientWidth + 1) break; }
+  }
+  window.addEventListener('resize', () => headFit()); if (document.fonts) document.fonts.ready.then(() => headFit(true)); setInterval(() => headFit(), 500);
   /* ---------- text size, full screen, keep the screen on ---------- */
   (function chrome() {
     const top = $('.top'), net = $('#net'); if (!top) return;
-    let z = (!MIRROR && +localStorage.getItem('gcu:zoom:' + ROLE)) || (ROLE === 'teacher' ? 1.3 : 1);
-    const apply = () => { document.documentElement.style.setProperty('--z', z); if (!MIRROR) localStorage.setItem('gcu:zoom:' + ROLE, z); const zp = $('.zp'); if (zp) zp.textContent = Math.round(z * 100) + '%'; };
+    const ZR = PANEL ? 'panel' : BOARD ? 'board' : ROLE; let z = (!MIRROR && +localStorage.getItem('gcu:zoom:' + ZR)) || (PANEL ? .85 : ROLE === 'teacher' ? 1.3 : BOARD ? 1.2 : 1);
+    const apply = () => { document.documentElement.style.setProperty('--z', z); if (!MIRROR) localStorage.setItem('gcu:zoom:' + ZR, z); const zp = $('.zp'); if (zp) zp.textContent = Math.round(z * 100) + '%'; };
     apply();
     const box = document.createElement('span'); box.className = 'ctl';
     box.innerHTML = '<button type="button" data-z="-1" title="Smaller text">A\u2212</button><b class="zp" title="Text size"></b><button type="button" data-z="1" title="Bigger text">A+</button><button type="button" id="fs" class="ico" title="Full screen" aria-label="Full screen"></button>';
@@ -1559,38 +2251,157 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
     if (ROLE === 'teacher') {
       const mb = document.createElement('button'); mb.type = 'button'; mb.className = 'menu'; mb.title = 'Hide or show the list of stages'; mb.textContent = '\u2630 Stages';
       top.insertBefore(mb, top.firstChild);
-      const setNav = h => { document.body.classList.toggle('nonav', h); localStorage.setItem('gcu:nonav', h ? 1 : ''); };
-      setNav(!!localStorage.getItem('gcu:nonav')); mb.onclick = () => setNav(!document.body.classList.contains('nonav'));
+      const setNav = h => { document.body.classList.toggle('nonav', h); if (!PANEL) localStorage.setItem('gcu:nonav', h ? 1 : ''); };
+      setNav(PANEL || !!localStorage.getItem('gcu:nonav')); mb.onclick = () => setNav(!document.body.classList.contains('nonav'));
     }
     box.onclick = e => {
       const b = e.target.closest('button'); if (!b) return;
       if (b.id === 'fs') { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen().catch(() => { }); return; }
-      if (b.dataset.z) { z = Math.max(.8, Math.min(2.2, Math.round((z + .1 * b.dataset.z) * 10) / 10)); apply(); }
+      if (b.dataset.z) { z = Math.max(PANEL ? .6 : .8, Math.min(2.2, Math.round((z + .1 * b.dataset.z) * 10) / 10)); apply(); }
     };
     let lock = null;
     const wake = async () => { try { if ('wakeLock' in navigator && !lock && document.visibilityState === 'visible') { lock = await navigator.wakeLock.request('screen'); lock.addEventListener('release', () => { lock = null; }); } } catch (e) { } };
     wake(); document.addEventListener('visibilitychange', wake); document.addEventListener('pointerdown', wake);
   })();
 
+  /* ---------- teacher: no answer is on the page before a click, so the page can be on a shared screen. An option shows right or wrong
+     when it is clicked; where there are no options, a click on the gap shows the answer. A second click hides it again. Moving to
+     another stage hides everything. After "End task" the student has the key too, so all of it is shown ---------- */
+  const SH = { id: null, s: new Set() };
+  const isRight = (st, f, v) => { const k = [].concat((st.keys || {})[f] || []); return v === '\u2717' ? !k.includes('\u2713') : k.includes(v) || (!!st.choices && k.some(x => norm(x) === norm(v))); };
+  const optOf = b => [b.dataset.x || b.dataset.pick || b.dataset.f, b.dataset.v || b.dataset.w];
+  const OPTS = 'button[data-f][data-v],button[data-pick],button[data-x]';
+  const askable = st => !!st.keys && EXAM.concat('lead').includes(st.type);
+  function keysShown(st) {
+    if (T.ended[st.id] || !askable(st)) return st.keys; if (SH.id !== st.id) { SH.id = st.id; SH.s.clear(); }
+    const o = {}; for (const f of Object.keys(st.keys)) if (SH.s.has(f) || [].concat(st.keys[f]).some(v => SH.s.has(f + '|' + v))) o[f] = st.keys[f];
+    return o;
+  }
+  function tReveal(root, st) {
+    if (!askable(st)) return; const live = !T.ended[st.id];
+    $$(OPTS, root).forEach(b => { const [f, v] = optOf(b), on = live && SH.s.has(f + '|' + v), r = on && isRight(st, f, v); b.disabled = !live; b.classList.toggle('tok', r); b.classList.toggle('tno', on && !r); });
+    $$('.key', root).forEach(k => k.classList.toggle('khid', live && !k.dataset.kw && !k.textContent && (st.type !== 'lines' || (SH.s.has(k.dataset.k + '|\u2717') && isRight(st, k.dataset.k, '\u2717')))));
+    if (st.type === 'lines' && live) $$('[data-xl]', root).forEach(li => { const say = $('.xsay', li); if ($('.khid', li)) { say.hidden = false; say.className = 'xsay'; say.textContent = (tapping() ? 'Tap' : 'Click') + ' the extra word, or:'; } });
+  }
+  function tAsk(st, e) {
+    if (pointOn || T.ended[st.id]) return; const b = e.target.closest(OPTS); let id = '';
+    if (b) id = optOf(b).join('|'); else { const g = e.target.closest('.key:not([data-kw]),input[data-f],.bgap,.ordb'), box = g && (g.closest('.g') || g.closest('li,.lead-item')), k = box && $('.key', box); if (k) id = k.dataset.k || k.dataset.kb; }
+    if (!id) return; if (SH.s.has(id)) SH.s.delete(id); else SH.s.add(id); fillAll();
+  }
+
+  /* ---------- teacher: a click on a gap shows its options beside it, as on the student's page (a copy to look at: only the student answers) ---------- */
+  let tPop = null;
+  function popShow(st) {
+    const stage = $('.tmain .stage'); if (!stage) return;
+    $$('.tpop,.gapsp', stage).forEach(x => x.remove());
+    if (!tPop || tPop.id !== st.id || pointOn) { tPop = null; return; }
+    const pk = $('.pick[data-show="' + tPop.n + '"]', stage), row = $('.opts .optrow[data-row="' + tPop.n + '"]', stage); if (!pk || !row) return;
+    const c = row.cloneNode(true); c.classList.add('tpop'); stage.appendChild(c);
+    const sp = document.createElement('span'); sp.className = 'gapsp'; (pk.closest('.nb') || pk.closest('.g')).after(sp); sp.style.height = (pk.offsetHeight + c.offsetHeight + 22) + 'px';
+    const sr = stage.getBoundingClientRect(), pr = pk.getBoundingClientRect(), zz = stage.offsetWidth ? sr.width / stage.offsetWidth : 1;
+    c.style.top = ((pr.bottom - sr.top) / zz - stage.clientTop + 8) + 'px';
+  }
+
+  /* ---------- teacher: the student's link and its QR code. The page covers everything, so it can be open on a shared screen ---------- */
+  function shareOpen() {
+    if ($('#share')) return;
+    const url = new URL('index.html', location.href.split(/[?#]/)[0]).href + '#r=' + room + '&k=' + kRoom;      // never the teacher's key
+    const q = window.qrcode(0, 'M'); q.addData(url); q.make(); const n = q.getModuleCount(); let d = ''; for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (q.isDark(y, x)) d += 'M' + (x + 4) + ' ' + (y + 4) + 'h1v1h-1z';
+    const w = document.createElement('div'); w.id = 'share'; w.setAttribute('role', 'dialog'); w.setAttribute('aria-modal', 'true'); w.setAttribute('aria-label', 'Join the lesson');
+    w.innerHTML = '<button type="button" class="btn" id="shareX">\u2715 Close</button><div class="shin">' + (ICON ? '<img src="' + ICON + '" alt="">' : '') + '<h1>Join the lesson</h1><p class="shs">' + esc(UNIT.title) + '</p><svg class="qr" viewBox="0 0 ' + (n + 8) + ' ' + (n + 8) + '" shape-rendering="crispEdges" role="img" aria-label="QR code of the student\u2019s link"><path fill="#fff" d="M0 0h' + (n + 8) + 'v' + (n + 8) + 'H0z"/><path fill="#000" d="' + d + '"/></svg><p>Scan the code with your phone, or open the link.</p><div class="shl"><input readonly aria-label="The student\u2019s link"><button type="button" class="btn pri" id="shareCopy">Copy link</button></div></div>';
+    document.body.appendChild(w); document.body.classList.add('sharing'); const inp = $('input', w), cp = $('#shareCopy', w), back = document.activeElement; inp.value = url; inp.onclick = () => inp.select();
+    const close = () => { w.remove(); document.body.classList.remove('sharing'); document.removeEventListener('keydown', key, true); const b = $('#shareBtn'); if (b) b.focus(); }, key = e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); } };
+    document.addEventListener('keydown', key, true); $('#shareX', w).onclick = close;
+    cp.onclick = async () => { let ok = false; try { await navigator.clipboard.writeText(url); ok = true; } catch (e) { inp.focus(); inp.select(); try { ok = document.execCommand('copy'); } catch (e2) { } } cp.textContent = ok ? '\u2713 Copied: paste it into the chat' : 'Press Ctrl+C to copy'; if (!ok) inp.select(); setTimeout(() => { cp.textContent = 'Copy link'; }, 4000); };
+    cp.focus();
+  }
+
+  /* ---------- teacher: the link for homework, for all the tasks or some of them ---------- */
+  function homeOpen() {
+    if ($('#share')) return; const all = UNIT.stages.filter(x => x.type !== 'cover'), base = new URL('home.html', location.href.split(/[?#]/)[0]).href + '#r=' + room + '&k=' + kRoom + '&h=' + UNIT.homework.key;
+    const w = document.createElement('div'); w.id = 'share'; w.className = 'hwbox'; w.setAttribute('role', 'dialog'); w.setAttribute('aria-modal', 'true'); w.setAttribute('aria-label', 'Homework');
+    w.innerHTML = '<button type="button" class="btn" id="shareX">\u2715 Close</button><div class="shin"><h1>Homework</h1><p class="shs">' + esc(UNIT.title) + '</p><p>The student works alone and submits each task. Only then do the score and the answers show. Each score goes into the Practice log of the course, also when this page is closed. A written text has no score: the student copies it into an email to you.</p><fieldset><legend>Which tasks?</legend><p><button type="button" class="lk" data-hall="1">All</button> \u00b7 <button type="button" class="lk" data-hall="">None</button></p>' +
+      all.map(x => '<label><input type="checkbox" value="' + x.id + '" checked> ' + NUM[x.id] + '. ' + esc(x.nav) + '</label>').join('') + '</fieldset><div class="shl"><input readonly aria-label="The homework link"><button type="button" class="btn pri" id="shareCopy">Copy link</button></div><p class="hrow"><a class="btn" id="homeTry" target="_blank" rel="noopener">Try it yourself</a>' + (UNIT.homework.sheet ? '<a class="btn" target="_blank" rel="noopener" href="' + esc(UNIT.homework.sheet) + '">See the results</a>' : '') + '</p></div>';
+    document.body.appendChild(w); document.body.classList.add('sharing'); const inp = $('.shl input', w), cp = $('#shareCopy', w), bx = $$('input[type=checkbox]', w);
+    const url = () => { const on = bx.filter(b => b.checked).map(b => b.value); inp.value = on.length ? base + (on.length < bx.length ? '&do=' + on.join(',') : '') : ''; inp.placeholder = 'Choose at least one task'; cp.disabled = !on.length; $('#homeTry', w).href = (inp.value || base) + '&try=1'; }; url(); bx.forEach(b => b.onchange = url); $$('[data-hall]', w).forEach(b => b.onclick = () => { bx.forEach(x => { x.checked = !!b.dataset.hall; }); url(); });
+    const close = () => { w.remove(); document.body.classList.remove('sharing'); document.removeEventListener('keydown', key, true); const b = $('#homeBtn'); if (b) b.focus(); }, key = e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); } else if (e.key.startsWith('Arrow')) e.stopPropagation(); };
+    document.addEventListener('keydown', key, true); $('#shareX', w).onclick = close; inp.onclick = () => inp.select();
+    cp.onclick = async () => { let ok = false; try { await navigator.clipboard.writeText(inp.value); ok = true; } catch (e) { inp.focus(); inp.select(); try { ok = document.execCommand('copy'); } catch (e2) { } } cp.textContent = ok ? '\u2713 Copied: paste it into your email' : 'Press Ctrl+C to copy'; if (!ok) inp.select(); setTimeout(() => { cp.textContent = 'Copy link'; }, 4000); };
+    cp.focus();
+  }
+
+  /* ---------- teacher: the lesson plan. The bar beside the stages moves with the clock at the planned pace. It never waits,
+     never adapts and never opens a stage. The plan itself opens in a window of its own ---------- */
+  let foldOpen = false, paceDemo = 0;
+  const hm = m => new Date(Date.parse(PLAN.start) + m * 6e4).toLocaleTimeString('en-GB', { timeZone: 'Europe/Budapest', hour: '2-digit', minute: '2-digit' });
+  function planOpen() {
+    const s = window.screen, w = window.open('plan.html#r=' + room + '&t=' + kTeach, 'lessonplan', 'popup=yes,left=' + (s.availLeft || 0) + ',top=' + (s.availTop || 0) + ',width=' + Math.round(s.availWidth / 3) + ',height=' + (s.availHeight - 40));
+    if (w) w.focus(); else $('#planBtn').textContent = 'Allow pop-ups, then click again';
+  }
+  /* where the red line is, in planned minutes. During the planned time it follows the plan; at any other time, and in a class without a plan, it follows
+     the lesson clock, from the top of the task that was open when the clock started. It never waits and never opens a task */
+  function paceNow() {
+    const total = STEPS.length ? STEPS[STEPS.length - 1].b : 0;
+    if (PLAN) {
+      const min = (Date.now() - Date.parse(PLAN.start)) / 6e4;
+      if (paceDemo) { const d = (Date.now() - paceDemo) / 4e4 * total; if (d < total && min <= -1) return { min: d, by: 'Preview ' }; paceDemo = 0; }
+      if (min >= 0 && min < total) return { min, by: 'Plan ' };
+    }
+    if (T.started && T.stage && (!T.day || T.day === localDay())) { const m = (T.anchor || 0) + ((T.stopped || Date.now()) - T.started) / 6e4; if (m < total) return { min: m, by: 'clock' }; return { min: total, by: '' }; }
+    return { min: PLAN && Date.now() >= Date.parse(PLAN.start) ? total : -1, by: '' };
+  }
+  const paceFrom = () => { const p = STEPS.find(x => x.id === T.stage); return p ? p.a : 0; };
+  function pacePaint() {
+    const nav = $('.tnav'); if (!nav) return;
+    const { min, by } = paceNow(), i = by ? STEPS.findIndex(p => min < p.b) : -1, on = i >= 0, p = STEPS[i], mark = $('#paceMark'), rows = PLAN ? $$('[data-pace]', nav) : STEPS.map(q => $('.nv[data-go="' + q.id + '"]', nav));
+    rows.forEach((x, k) => { const q = STEPS[k], f = x && $('.pf', x); if (!x) return; x.classList.toggle('pnow', k === i); if (f) f.style.height = Math.max(0, Math.min(1, (min - q.a) / q.min)) * 100 + '%'; });
+    if (mark) { mark.hidden = !on || !rows[i]; if (on && rows[i]) mark.style.top = rows[i].offsetTop + rows[i].offsetHeight * (min - p.a) / p.min + 'px'; }
+    const rl = $$('.rail .rs'), rm = $('#railMark'); rl.forEach((e, k) => { const q = STEPS[k]; $('.rf', e).style.height = Math.max(0, Math.min(1, (min - q.a) / q.min)) * 100 + '%'; e.classList.toggle('pnow', k === i); });
+    if (rm) { rm.hidden = !on || !rl[i]; if (on && rl[i]) rm.style.top = rl[i].offsetTop + rl[i].offsetHeight * (min - p.a) / p.min + 'px'; }
+    if (!PLAN) return;
+    const early = Date.now() < Date.parse(PLAN.start), line = on ? (by === 'clock' ? 'Lesson clock: ' : by + hm(min) + ': ') + Math.ceil(p.b - min) + ' min left here' : early && !T.started ? 'The bar starts at ' + hm(0) + ', ' + new Date(PLAN.start).toLocaleDateString('en-GB', { timeZone: 'Europe/Budapest', day: 'numeric', month: 'short' }) + ', or with the lesson clock' : 'The planned time is over';
+    const l = $('#paceLine'); if (l.textContent !== line) l.textContent = line;
+    $('#paceDemo').hidden = !!paceDemo || on || Date.now() > Date.parse(PLAN.start) - 6e5;
+  }
+  if (ROLE === 'teacher') setInterval(pacePaint, 250);
+  // the plan's own window is told which stage is open here, so it shows the notes for that one. Same browser only; nothing goes online
+  const planCh = PLAN && PLAN.page && !PANEL && window.BroadcastChannel ? new BroadcastChannel('gcu-plan:' + room) : null;
+  const planSay = () => { if (planCh) planCh.postMessage({ stage: finishing ? 'finish' : viewId }); };
+  if (planCh) { planCh.onmessage = e => { if (e.data.hello) planSay(); }; window.addEventListener('pagehide', () => planCh.postMessage({ bye: 1 })); }
+
   /* ---------- teacher page ---------- */
   function paintTeacher() {
     const st = stageById(viewId), sSt = stageById(T.stage);
-    let nav = '';
+    let nav = '', folded = '', cover = '';
     let clock = 0;
+    const rail = '<i class="pr"><i class="pf"></i></i>', step = p => '<div class="nv pstep" data-pace>' + rail + '<span class="t">' + hm(p.a) + '</span><span class="nm">' + esc(p.nav) + '</span></div>';
+    let pk = 0;      // the steps of the plan come in its own order; steps that aren't stages (settling in, wrapping up) get a row too
     for (const s of UNIT.stages) {
-      const m = marked(s) && (R.sub[s.id] || T.ended[s.id]) ? mark(s) : null;
-      nav += '<button type="button" class="nv' + (s.id === viewId ? ' cur' : '') + '" data-go="' + s.id + '"><span class="t">' + clock + '′</span><span class="nm">' + esc(s.nav) + (s.flexible ? ' <i>flexible</i>' : '') + '</span>' +
-        (s.id === T.stage ? '<span class="here" title="The student is on this stage">student</span>' : '') + (T.ended[s.id] ? '<span class="tag end">ended</span>' : R.sub[s.id] ? '<span class="tag">submitted</span>' : '') + (m ? '<span class="sc">' + m.got + '/' + m.max + '</span>' : '') + (isGame(s) && s.game ? '<span class="sc" data-gsc="' + s.id + '"></span>' : '') + '</button>';
+      const planned = PLAN && PLAN.steps.some(p => p.id === s.id); if (planned) for (; PLAN.steps[pk].id !== s.id; pk++) nav += step(PLAN.steps[pk]);
+      const all = cur === '*', sent = all ? roster().filter(k => RS[k].sub[s.id]).length : 0, m = chkLive && !all && marked(s) && (R.sub[s.id] || T.ended[s.id]) ? mark(s) : null;
+      const row = '<button type="button" class="nv' + (s.id === viewId ? ' cur' : '') + '" data-go="' + s.id + '"' + (planned ? ' data-pace>' + rail + '<span class="t">' + hm(PLAN.steps[pk++].a) + '</span>' : PLAN ? '>' : '><span class="t">' + clock + '′</span>') + numB(s) + '<span class="nm">' + esc(s.nav) + (s.flexible ? ' <i>flexible</i>' : '') + '</span>' +
+        (s.id === T.stage ? '<span class="here" title="The ' + (many() ? 'students are' : 'student is') + ' on this stage">' + (many() ? 'students' : 'student') + '</span>' : '') + (T.ended[s.id] ? '<span class="tag end">ended</span>' : R.sub[s.id] ? '<span class="tag">submitted</span>' : '') + (sent ? '<span class="tag">' + sent + ' of ' + roster().length + ' sent</span>' : '') + (m ? '<span class="sc">' + m.got + '/' + m.max + '</span>' : '') + (isGame(s) && s.game ? '<span class="sc" data-gsc="' + s.id + '"></span>' : '') + '</button>';
+      if (DONE.has(s.id)) folded += row; else if (s.type === 'cover' && PLAN) cover = row; else nav += row;
       clock += s.min;
+    }
+    if (!PLAN) nav += '<i id="paceMark" hidden></i>';
+    if (PLAN) {      // finished stages wait in one card, so the list starts with today's first task
+      for (; pk < PLAN.steps.length; pk++) nav += step(PLAN.steps[pk]);
+      const old = UNIT.stages.filter(s => DONE.has(s.id) && s.type !== 'cover'), sent = old.filter(s => T.ended[s.id] || roster().some(k => RS[k].sub[s.id])).length, open = foldOpen || DONE.has(viewId);
+      nav = cover + '<button type="button" class="nv fold" id="foldBtn" aria-expanded="' + open + '"><span class="nm">' + (open ? '\u25be' : '\u25b8') + ' Submitted</span>' + (sent ? '<span class="tag">' + sent + ' of ' + old.length + '</span>' : '<span class="tag">' + old.length + ' tasks</span>') + '</button>' + (open ? '<div class="folded">' + folded + '</div>' : '') + nav + '<i id="paceMark" hidden></i>';
     }
     const hasFields = [...OPEN, ...EXAM].includes(st.type);
     const idx = UNIT.stages.indexOf(st);
-    const topTools = '<button type="button" class="btn ' + (T.stage === st.id ? '' : 'pri') + '" id="sendHere" title="' + (T.stage === st.id ? 'The student is on this stage. Click to flash the student\'s screen and go to the top of the stage.' : 'Opens this stage on the student\'s screen') + '">' + (T.stage === st.id ? 'Get attention' : T.stage ? 'Send student here' : 'Start: send student here') + '</button><label class="sw" title="On: when you move to another stage, the student moves with you. Off: the student stays put and a Send student here button appears."><input type="checkbox" id="follow"' + (T.follow !== false ? ' checked' : '') + '> Follows me</label>';
+    const topTools = '<button type="button" class="btn ' + (T.stage === st.id ? '' : 'pri') + '" id="sendHere" title="' + (T.stage === st.id ? 'The student is on this stage. Click to flash the student\'s screen and go to the top of the stage.' : 'Opens this stage on the student\'s screen') + '">' + (T.stage === st.id ? 'Get attention' : T.stage ? 'Send student' + (many() ? 's' : '') + ' here' : 'Start: send student' + (many() ? 's' : '') + ' here') + '</button><label class="sw" title="On: when you move to another stage, the student moves with you. Off: the student stays put and a Send student here button appears."><input type="checkbox" id="follow"' + (T.follow !== false ? ' checked' : '') + '> Follows me</label>';
     let tools = '<button type="button" class="btn' + (notesOpen ? ' pri' : '') + '" id="notesBtn">Teacher notes</button>';
     if (st.choices) tools += '<label class="sw" title="On: each gap gets three options to choose from instead of typing."><input type="checkbox" id="optsOn"' + ((T.opts || {})[st.id] ? ' checked' : '') + '> Give options</label>';
     if ((hasFields && st.keys) || (isGame(st) && gmCfg(st).fmt !== 'ww')) tools += T.ended[st.id] ? '<button type="button" class="btn" id="resume">Resume task</button>' : '<button type="button" class="btn co" id="endTask" title="Locks the answers and shows the key to the student">End task</button>';
     let stTools = '', vTools = '';
-    if (st.transcriptPart) stTools += '<label class="sw" title="On: the student sees the transcript of this part under the task."><input type="checkbox" id="trOn"' + (T.tr[st.id] ? ' checked' : '') + '> Show transcript</label>';
+    if (st.transcriptPart) stTools += '<label class="sw" title="On: the student sees the transcript under the task. Off: only you can open it."><input type="checkbox" id="trOn"' + (T.tr[st.id] ? ' checked' : '') + '> Show transcript to ' + (many() ? 'students' : 'student') + '</label>';
+    const canChk = EXAM.includes(st.type) && marked(st) && !viewAs && !finishing;
+    const chkTool = '<label class="sw chk' + (chkLive ? ' live' : '') + (canChk ? '' : ' dead') + '" title="' + (canChk ? 'On: right answers turn green and wrong ones red on your page, as soon as they are given. The student doesn\u2019t see it. Off: no colours and no scores, so the page can be shown. It is off again after a reload.' : 'Nothing to check here: this has no answer list, or it isn\u2019t your own view of a task.') + '"><input type="checkbox" id="chkOn"' + (chkLive ? ' checked' : '') + (canChk ? '' : ' disabled') + '> Check live</label>';
+    if (st.type === 'model') stTools += '<label class="sw" title="Off: whoever turns the model turns it for everybody. On: only you can turn it, and the others watch."><input type="checkbox" id="m3lock"' + (T.m3lock ? ' checked' : '') + '> Only I can move the model</label>';
+    if (st.audio) stTools = '<label class="sw" title="Off: the student can\u2019t start the recording. On: the student can play it on the student page."><input type="checkbox" id="playOn"' + ((T.play || {})[st.id] ? ' checked' : '') + '> Let ' + (many() ? 'students' : 'student') + ' play audio</label>' + stTools;
     if (st.type === 'video') {
       vTools += '<button type="button" class="btn" id="vRestart" title="Back to the start of this part of the video">Restart this part</button>';
       if (UNIT.video.parts[st.part].full) vTools += '<label class="sw" title="Off: the page jumps over one passage. On: it plays that passage too."><input type="checkbox" id="vFull"' + (T.video.full ? ' checked' : '') + '> Play the passage left out</label>';
@@ -1598,33 +2409,42 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
       if (T.video.own) vTools += '<label class="sw" title="On: the student starts, stops and rewinds the copy on the student page."><input type="checkbox" id="vFree"' + (T.video.free ? ' checked' : '') + '> Student controls video</label>';
     }
     const vt = $('.vtools', dock); if (vt) { vt.innerHTML = viewAs ? '' : vTools; vt.hidden = !vTools || viewAs; }
-    const online = Date.now() - rAt < 9000;
-    app.innerHTML = '<div class="tgrid"><aside class="tnav"><div class="navh">Stages <span>' + UNIT.stages.reduce((a, s) => a + s.min, 0) + ' min</span></div>' + nav +
-      '<div class="navf"><button type="button" class="btn" id="startClock">' + (T.started ? 'Restart the clock' : 'Start the clock') + '</button><button type="button" class="btn pri" id="finish">Finish lesson</button><button type="button" class="btn ghost" id="wipe" title="Clears the stages, the marks and the answers on this computer">Clear all answers</button></div></aside>' +
+    const online = Date.now() - rAt < 9000, navTop = ($('.tnav') || {}).scrollTop || 0;
+    const rs = STEPS;      // the thin bar that stays when the list of stages is hidden
+    const railH = '<nav class="rail" aria-label="Exercises">' + rs.map(p => { const n = p.id && stageById(p.id), t = (n ? NUM[p.id] + '. ' : '') + p.nav + (PLAN ? ', ' + hm(p.a) : '') + (n && p.id === T.stage ? ' (the ' + (many() ? 'students are' : 'student is') + ' here)' : ''), c = 'rs' + (n && p.id === viewId ? ' cur' : '') + (n && p.id === T.stage ? ' stu' : ''), in1 = '<i class="rf"></i><b>' + (n ? NUM[p.id] : '') + '</b>'; return n ? '<button type="button" class="' + c + '" data-go="' + p.id + '" style="flex-grow:' + p.min + '" title="' + esc(t) + '" aria-label="' + esc(t) + '">' + in1 + '</button>' : '<div class="' + c + ' brk" style="flex-grow:' + p.min + '" title="' + esc(t) + '">' + in1 + '</div>'; }).join('') + '<i id="railMark" hidden></i></nav>';
+    app.innerHTML = '<div class="tgrid">' + railH + '<aside class="tnav' + (PLAN ? ' paced' : '') + '"><div class="navh">Stages <span>' + (PLAN ? PLAN.total : UNIT.stages.reduce((a, s) => a + s.min, 0)) + ' min</span></div>' + (PLAN ? '<p id="paceLine"></p>' : '') + nav + (PLAN ? '<button type="button" class="btn ghost" id="paceDemo" hidden>Show me how the bar moves (40 seconds)</button>' : '') +
+      '<div class="navf"><button type="button" class="btn" id="startClock">' + (T.started ? 'Restart clock' : 'Start clock') + '</button>' + (T.started ? '<button type="button" class="btn" id="stopClock">' + (T.stopped ? 'Continue clock' : 'Stop clock') + '</button>' : '') + '<button type="button" class="btn pri" id="finish">Finish lesson</button><button type="button" class="btn ghost" id="wipe" title="Clears the stages, the marks and the answers on this computer">Clear all answers</button></div></aside>' +
       (notesOpen ? '<aside class="tnotes" id="tnotes"><div class="nh"><b>Teacher notes</b><span>Visible only to you</span><button type="button" id="notesX" title="Close the notes">\u2715</button></div><p>' + esc(st.notes || '') + '</p>' + (isGame(st) ? '<table class="pairs">' + st.pairs.map(p => '<tr><td><b>' + esc(p[0]) + '</b></td><td>' + esc(p[1]) + (p[2] ? '<br><i lang="hu">' + esc(p[2]) + '</i>' : '') + '</td></tr>').join('') + '</table>' : '') + '</aside>' : '') +
       '<main class="tmain">' +
-      '<div class="lag" id="lag" role="status" hidden></div><div class="sturow"><p class="stuline" id="stu"></p><span class="stools">' + stTools + '</span></div>' + (isGame(st) && !finishing ? '<div class="wwctl">' + wwTeacherHtml(st) + '</div>' : '') +
+      '<div id="stubar" hidden></div><div class="lag" id="lag" role="status" hidden></div><div class="sturow"><p class="stuline" id="stu"></p><span class="stools">' + (finishing ? '' : stTools) + '</span></div>' + (isGame(st) && !finishing ? '<div class="wwctl">' + wwTeacherHtml(st) + '</div>' : '') + (finishing ? '' : '<div id="group" hidden></div>') +
       (finishing ? finishHtml() : viewAs
         ? '<div class="asStudent"><p class="asl" data-asl>This is exactly what the student sees now' + (sSt ? '' : ' (no stage opened yet)') + '</p><span class="shp" hidden><button type="button" data-shape="phone">Phone</button><button type="button" data-shape="computer">Computer</button></span><span class="shp big"><button type="button" id="mirBig">' + (mirBig ? 'Fit to the window' : 'Larger') + '</button></span><div id="mirslot" style="height:' + mir.h + 'px"></div>' + '</div>'
         : stageHtml(st, 'teacher')) +
       '</main></div>';
     let tt = $('#topTools'); if (!tt) { tt = document.createElement('span'); tt.id = 'topTools'; tt.className = 'toptools'; $('.top').insertBefore(tt, $('.ctl')); }
-    tt.innerHTML = '<span class="pg"><button type="button" class="btn" id="stBack" title="Previous stage"' + (idx ? '' : ' disabled') + '>\u2039</button><b class="cnt">' + (idx + 1) + ' / ' + UNIT.stages.length + '</b><button type="button" class="btn" id="stNext" title="Next stage"' + (idx < UNIT.stages.length - 1 ? '' : ' disabled') + '>\u203A</button></span>' +
-      tools.replace('>Teacher notes<', '>Notes<') + '<label class="sw view"><input type="checkbox" id="viewAs"' + (viewAs ? ' checked' : '') + '> Student view</label>' + topTools + '<button type="button" class="btn' + (pointOn ? ' co' : '') + '" id="ptBtn" title="' + (pointOn ? 'Pointer is on: click a sentence, a gap or a line and it lights up on the student\'s screen. Click it again to clear. Click this button to switch the pointer off.' : 'Switch on, then click a sentence, a gap or a line: it lights up on the student\'s screen') + '">Point</button>';
+    tt.innerHTML = '<button type="button" class="btn" id="shareBtn" title="The student\'s link and its QR code, on a page without answers: safe to show on a shared screen">Student link</button>' + (UNIT.homework && !PANEL ? '<button type="button" class="btn" id="homeBtn" title="A link for homework: the student does the tasks alone, and the results come to you">Homework</button>' : '') + (PLAN && PLAN.page && !PANEL ? '<button type="button" class="btn" id="planBtn" title="Opens your lesson plan in a window of its own, on the left of the screen. Only you see it: don\'t share that window">Lesson plan</button>' : '') + '<span class="pg"><button type="button" class="btn" id="stBack" title="Previous stage"' + (idx ? '' : ' disabled') + '>\u2039</button><b class="cnt">' + cntOf(st) + '</b><button type="button" class="btn" id="stNext" title="Next stage"' + (idx < UNIT.stages.length - 1 ? '' : ' disabled') + '>\u203A</button></span>' +
+      tools.replace('>Teacher notes<', '>Notes<') + '<label class="sw view"><input type="checkbox" id="viewAs"' + (viewAs ? ' checked' : '') + (cur === '*' ? ' disabled' : '') + '> Student view</label>' + chkTool + topTools + '<button type="button" class="btn' + (pointOn ? ' co' : '') + '" id="ptBtn" title="' + (pointOn ? 'Pointer is on: click a sentence, a gap or a line and it lights up on the student\'s screen. Click it again to clear. Click this button to switch the pointer off.' : 'Switch on, then click a sentence, a gap or a line: it lights up on the student\'s screen') + '">Point</button>';
+    headFit(); $('.tnav').scrollTop = navTop;
+    $('#shareBtn').onclick = shareOpen; if ($('#homeBtn')) $('#homeBtn').onclick = homeOpen;
+    if ($('#planBtn')) $('#planBtn').onclick = planOpen;
+    if (PLAN) { $('#foldBtn').onclick = () => { foldOpen = !(foldOpen || DONE.has(viewId)); if (!foldOpen && DONE.has(viewId)) goTo(PLAN.steps.find(p => p.id).id); else paint(); }; $('#paceDemo').onclick = () => { paceDemo = Date.now(); pacePaint(); }; planSay(); } pacePaint();
     $('#notesBtn').onclick = () => { notesOpen = !notesOpen; paint(); };
     const nx = $('#notesX'); if (nx) nx.onclick = () => { notesOpen = false; paint(); };
     $('#stBack').onclick = () => { if (idx) goTo(UNIT.stages[idx - 1].id); };
-    $('#stNext').onclick = () => { if (idx < UNIT.stages.length - 1) goTo(UNIT.stages[idx + 1].id); };
+    $('#stNext').onclick = () => { if (st.type === 'cover' && PLAN) goTo(PLAN.steps.find(p => p.id).id); else if (idx < UNIT.stages.length - 1) goTo(UNIT.stages[idx + 1].id); };      // from the cover to today's first task, past the finished ones
     showVideo(st.type === 'video' && !viewAs && !finishing);
     // wiring
     $('#ptBtn').onclick = () => { pointOn = !pointOn; if (pointOn && viewAs) { viewAs = false; setTimeout(paint, 0); } document.body.classList.toggle('pointing', pointOn); if (!pointOn && T.point) { T.point = null; commit(); } else paint(); };
-    const goTo = id => { finishing = false; if (trial) { trial = null; phStop(); clearTimeout(landT); scoreStop(); rsfxStop(); rlvStop(); } T.closed = 0; viewId = id; if (T.follow !== false && T.stage && T.stage !== id) { T.stage = id; commit(); } else paint(); if (viewAs) setTimeout(viewTop, 60); };
+    const goTo = id => { if (PANEL) document.body.classList.add('nonav'); finishing = false; finBack(); if (id !== viewId) { notesOpen = false; T.pic = null; } if (trial) { trial = null; phStop(); clearTimeout(landT); scoreStop(); rsfxStop(); rlvStop(); } T.closed = 0; viewId = id; if (T.follow !== false && T.stage && roster().some(onl)) clockOn(); if (T.follow !== false && T.stage && T.stage !== id) { T.stage = id; commit(); } else paint(); if (viewAs) setTimeout(viewTop, 60); };
     $$('[data-go]').forEach(b => b.onclick = () => goTo(b.dataset.go));
     const fo = $('#follow'); if (fo) fo.onchange = () => { T.follow = fo.checked; if (fo.checked && T.stage && T.stage !== st.id) T.stage = st.id; commit(); };
-    $('#sendHere').onclick = () => { if (T.stage === st.id) T.focus = Date.now(); T.stage = st.id; if (!T.started) T.started = Date.now(); commit(); };
+    $('#sendHere').onclick = () => { if (T.stage === st.id) T.focus = Date.now(); T.stage = st.id; clockOn(); commit(); };
     const e1 = $('#endTask'); if (e1) e1.onclick = () => { T.ended[st.id] = true; commit(); };
     const e2 = $('#resume'); if (e2) e2.onclick = () => { delete T.ended[st.id]; T.reopen[st.id] = (T.reopen[st.id] || 0) + 1; commit(); };
     const tr = $('#trOn'); if (tr) tr.onchange = () => { T.tr[st.id] = tr.checked; commit(); };
+    const pl1 = $('#playOn'); if (pl1) pl1.onchange = () => { (T.play = T.play || {})[st.id] = pl1.checked; commit(); };
+    const ml = $('#m3lock'); if (ml) ml.onchange = () => { T.m3lock = ml.checked; commit(); };
+    const ck1 = $('#chkOn'); if (ck1) ck1.onchange = () => { chkLive = ck1.checked; paint(); };
     const vf = $('#vFull'); if (vf) vf.onchange = () => { T.video.full = vf.checked; commit(); };
     const vfr = $('#vFree'); if (vfr) vfr.onchange = () => { T.video.free = vfr.checked; commit(); };
     const oo = $('#optsOn'); if (oo) oo.onchange = () => { (T.opts = T.opts || {})[st.id] = oo.checked; commit(); };
@@ -1634,33 +2454,37 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
     if ($('#mirBig')) $('#mirBig').onclick = e => { mirBig = !mirBig; e.target.textContent = mirBig ? 'Fit to the window' : 'Larger'; mirrorPaint(); viewTop(); };
     $$('.shp button[data-shape]', app).forEach(x => { x.onclick = () => { mirShape = x.dataset.shape; mirrorPaint(); }; });
     $('#viewAs').onchange = e => { viewAs = e.target.checked; paint(); if (viewAs) setTimeout(viewTop, 60); };      // the whole screen of the student fits under the bar
-    $('#startClock').onclick = () => { T.started = Date.now(); commit(); };
-    $('#finish').onclick = () => { finishing = !finishing; paint(); window.scrollTo(0, 0); };
+    $('#startClock').onclick = () => { T.started = Date.now(); T.anchor = paceFrom(); T.stopped = T.finStop = 0; commit(); };
+    if ($('#stopClock')) $('#stopClock').onclick = () => { const now = Date.now(); if (T.stopped) { T.started += now - T.stopped; T.stopped = 0; } else T.stopped = now; T.finStop = 0; commit(); };
+    $('#finish').onclick = () => { finishing = !finishing; if (!finishing) finBack(); else if (T.started && !T.stopped) T.stopped = T.finStop = Date.now(); commit(); window.scrollTo(0, 0); };
     $$('[data-crit]', app).forEach(b => b.onclick = () => { const c = (T.crit[st.id] = T.crit[st.id] || {}), k = b.dataset.crit, v = +b.dataset.c; if (c[k] === v) delete c[k]; else c[k] = v; save('T', T); fillAll(); });
     if (finishing) finishWire();
-    $('#wipe').onclick = () => { if (!confirm('Clear the stages, the marks and the answers, here and on the student\'s screen?')) return; localStorage.removeItem(LS + ':R'); save('T', { stage: null, ended: {}, reopen: {}, adj: {}, tr: {}, focus: 0, video: { part: null, playing: false, t: 0, full: false, free: false }, ww: 0, wwScore: '', started: 0, wipe: Date.now(), rec: { course: (T.rec || {}).course, students: (T.rec || {}).students } }); location.reload(); };
+    $('#wipe').onclick = e => { const wb = e.currentTarget; if (PANEL) { if (!wb.dataset.sure) { wb.dataset.sure = 1; wb.textContent = 'Sure? Press again to clear everything'; setTimeout(() => { delete wb.dataset.sure; wb.textContent = 'Clear all answers'; }, 5000); return; } } else if (!confirm('Clear the stages, the marks and the answers, here and on the student\'s screen?')) return; auto.off = true; localStorage.removeItem(LS + ':R'); localStorage.removeItem(LS + ':RS'); RS = {}; save('T', { names: T.names, nums: T.nums, order: T.order, stage: null, ended: {}, reopen: {}, adj: {}, tr: {}, focus: 0, video: { part: null, playing: false, t: 0, full: false, free: false }, ww: 0, wwScore: '', started: 0, day: T.day, recName: T.recName, wipe: Date.now(), rec: { course: (T.rec || {}).course, students: (T.rec || {}).students } }); window.addEventListener('pagehide', () => localStorage.removeItem(LS + ':RS')); location.reload(); };
     $$('[data-adj] button').forEach(b => b.onclick = () => {
       const f = b.parentElement.dataset.adj, cur = mark(st).f[f], nx = Math.max(0, Math.min(st.marksEach || 1, cur + (+b.dataset.d)));
       (T.adj[st.id] = T.adj[st.id] || {})[f] = nx; commit();
     });
     const gcf = () => (T.gm[st.id] = T.gm[st.id] || (c => ({ fmt: c.fmt, n: c.n }))(gmCfg(st)));
-    const wsel = $('#gmFmt'); if (wsel) wsel.onchange = () => { const v = wsel.value, c = gcf(); if (v.slice(0, 2) === 'ww') { T.ww = +v.slice(2); c.fmt = 'ww'; } else c.fmt = v; commit(); };
+    const wsel = $('#gmFmt'); if (wsel) wsel.onchange = () => { let v = wsel.value; const c = gcf(); if (v === 'garden' || v === 'maze') { if (mzGreen(c.look) !== (v === 'garden')) c.look = v === 'garden' ? 'gardens' : 'trip'; v = 'maze'; } if (v.slice(0, 2) === 'ww') { T.ww = +v.slice(2); c.fmt = 'ww'; } else c.fmt = v; commit(); };
     const glk = $('#gmLook'); if (glk) glk.onchange = () => { gcf().look = glk.value; commit(); };
+    $$('[data-mz]').forEach(e => e.onchange = () => { gcf()[e.dataset.mz] = isNaN(e.value) ? e.value : +e.value; commit(); });
     const gbo = $('#gmBonus'); if (gbo) gbo.onchange = () => { gcf().bonus = gbo.checked; commit(); };
     const fresh = () => { const c = gcf(); c.n = (c.n || 1) + 1; delete T.ended[st.id]; };
     const grs = $('#gmRestart'); if (grs) grs.onclick = () => { fresh(); const here = T.stage === st.id; gmSent = here && !trialOn(st) ? st.id : null; commit(); const m = $('#gmMsg'); if (m && !here) m.textContent = 'The student is on another task now. To bring the student here, press \u201c' + (T.stage ? 'Send student here' : 'Start: send student here') + '\u201d.'; };
-    const gsd = $('#gmSend'); if (gsd) gsd.onclick = () => { trial = null; phStop(); clearTimeout(landT); scoreStop(); rsfxStop(); rlvStop(); fresh(); T.stage = st.id; if (!T.started) T.started = Date.now(); gmSent = st.id; commit(); };
+    const gsd = $('#gmSend'); if (gsd) gsd.onclick = () => { trial = null; phStop(); clearTimeout(landT); scoreStop(); rsfxStop(); rlvStop(); fresh(); T.stage = st.id; clockOn(); gmSent = st.id; commit(); };
     const gty = $('#gmTry'); if (gty) gty.onclick = () => { trial = trialOn(st) ? null : { id: st.id, s: null }; gmSel = null; phStop(); if (!trial) { clearTimeout(landT); scoreStop(); rsfxStop(); rlvStop(); } paint(); };
+    if (askable(st) && !finishing && !viewAs) { const sg = $('.stage', app); if (sg) sg.addEventListener('click', e => tAsk(st, e)); }
     if (trialOn(st)) { const sg = $('.stage', app); if (sg) { gmWire(sg, st); sg.addEventListener('click', e => { const gb = e.target.closest('[data-g]'); if (gb && !gb.disabled) gmClick(st, gb); }); } }
+    if (st.type === 'mcq' && !finishing && !viewAs) { const sg = $('.stage', app); if (sg) sg.addEventListener('click', e => { if (pointOn || e.target.closest('.tpop')) return; const pk = e.target.closest('.pick[data-show]'), n = pk && pk.dataset.show !== '0' ? pk.dataset.show : null; tPop = n && !(tPop && tPop.n === n) ? { id: st.id, n } : null; popShow(st); }); }
     const wsc = $('#wwScore'); if (wsc) wsc.oninput = () => { T.wwScore = wsc.value; save('T', T); };
-    fillAll();
+    fillAll(); if (st.type === 'mcq' && !viewAs && !finishing) popShow(st); else tPop = null;
   }
   function wwTeacherHtml(st) {      // the teacher picks the game: our own formats first, the Wordwall templates as a reward round
-    const g = UNIT.wordwall.games || [], c = gmCfg(st), cur = c.fmt === 'ww' ? 'ww' + T.ww : c.fmt;
+    const g = UNIT.wordwall.games || [], c = gmCfg(st), cur = c.fmt === 'ww' ? 'ww' + T.ww : c.fmt === 'maze' && mzGreen(c.look) ? 'garden' : c.fmt;
     const opt = (v, l) => '<option value="' + v + '"' + (v === cur ? ' selected' : '') + '>' + esc(l) + '</option>';
-    let h = '<label>Game: <select id="gmFmt">' + (st.game ? '<optgroup label="Our games">' + Object.keys(GF).filter(k => fmtOk(k) || k === 'bet').map(k => fmtOk(k) ? opt(k, GF[k][0]) : '<option value="bet" disabled>' + GF[k][0] + ' \u00b7 OFF</option>').join('') + '</optgroup>' : '') +
+    let h = '<label>Game: <select id="gmFmt">' + (st.game ? '<optgroup label="Our games">' + Object.keys(GF).filter(k => fmtOk(k) || k === 'bet').map(k => fmtOk(k) ? opt(k, GF[k][0]) + (k === 'maze' && window.DragonMaze.GARDENS ? opt('garden', GARDEN[0]) : '') : '<option value="bet" disabled>' + GF[k][0] + ' \u00b7 OFF</option>').join('') + '</optgroup>' : '') +
       (g.length ? '<optgroup label="Wordwall">' + g.map((x, i) => opt('ww' + i, 'Wordwall: ' + x.label)).join('') + '</optgroup>' : '') + '</select></label>';
-    if (c.fmt !== 'ww') return h + (c.fmt === 'roulette' ? '<span class="lookfix" title="Roulette has its own look: the roulette table with a painted host. Casino looks are for adult students only; this lesson has them switched on.">Look: Roulette table (fixed)</span>' : c.fmt === 'wheel' ? '<span class="lookfix" title="The painted looks clash with the wheel, so it always uses Plain.">Look: Plain (fixed for the wheel)</span>' : '<label>Look: <select id="gmLook">' + looksFor(c.fmt).map(k => '<option value="' + k + '"' + (k === c.look ? ' selected' : '') + '>' + LOOKS[k] + '</option>').join('') + '</select></label>' + (c.fmt === 'show' ? '<label class="sw"><input type="checkbox" id="gmBonus"' + (c.bonus ? ' checked' : '') + '> Bonus round after every fourth question</label>' : '')) +
+    if (c.fmt !== 'ww') return h + (c.fmt === 'roulette' ? '<span class="lookfix" title="Roulette has its own look: the roulette table with a painted host. Casino looks are for adult students only; this lesson has them switched on.">Look: Roulette table (fixed)</span>' : c.fmt === 'wheel' ? '<span class="lookfix" title="The painted looks clash with the wheel, so it always uses Plain.">Look: Plain (fixed for the wheel)</span>' : '<label>Look: <select id="gmLook">' + looksFor(c.fmt).filter(k => c.fmt !== 'maze' || mzGreen(k) === mzGreen(c.look)).map(k => '<option value="' + k + '"' + (k === c.look ? ' selected' : '') + '>' + LOOKS[k] + '</option>').join('') + '</select></label>' + (c.fmt === 'maze' ? [['way', 'How'], ['speed', 'Speed'], ['foes', c.look === 'station' ? 'Robots' : mzGreen(c.look) ? 'Guards' : 'Dragons'], ...(mzFlat(c.look) ? [] : [['fire', !mzGreen(c.look) ? 'Red dragon breathes fire' : c.cast === 'adult' ? 'Captain shoots his crossbow' : 'Captain throws his net'], ['music', 'Music'], ...(mzGreen(c.look) ? [['cast', 'Version']] : [])])].map(([k, l]) => '<label>' + l + ': <select data-mz="' + k + '">' + Object.entries(MAZE[k]).filter(([v]) => k !== 'foes' || !mzFlat(c.look) || (v > 0 && v < 4)).map(([v, t]) => '<option value="' + v + '"' + (v === String(k === 'cast' ? c.castSet : c[k]) ? ' selected' : '') + '>' + t + '</option>').join('') + '</select></label>').join('') : '') + (c.fmt === 'show' ? '<label class="sw"><input type="checkbox" id="gmBonus"' + (c.bonus ? ' checked' : '') + '> Bonus round after every fourth question</label>' : '')) +
       '<button type="button" class="btn" id="gmRestart" title="Gives the student a fresh round of this game. Finished rounds stay in the list and in the saved file.">Restart the student\u2019s game</button>' +
       '<button type="button" class="btn' + (trialOn(st) ? ' pri' : '') + '" id="gmTry" title="The game as the student plays it, only on this page. Nothing is sent to the student and nothing goes into the record.">' + (trialOn(st) ? 'Stop playing' : 'Play it yourself (private)') + '</button>' + (trialOn(st) ? '<div class="alone"><b>Only you see this game</b><span>It isn\u2019t on the student\u2019s screen, and it isn\u2019t saved.</span><button type="button" class="btn pri" id="gmSend">Send this game to the student</button></div>' : '') + '<span class="gmsg1" id="gmMsg" role="status"></span>';
     return h + (g.length
@@ -1668,76 +2492,120 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
       : '<p class="warn">No Wordwall game has been set for this lesson yet.</p>') +
       '<label>Wordwall score (type it in): <input id="wwScore" value="' + esc(T.wwScore) + '" size="8"></label>';
   }
-  function commit() { save('T', T); push(0); paint(); }
+  function commit() { if (T.show && T.show.id !== T.stage) T.show = null; save('T', T); push(0); paint(); }
+  const RANK = ['not reached', 'started', 'done'];
+  const autoStatus = st => cur === '*' || roster().length > 1 ? RANK[Math.max(0, ...roster().map(k => RANK.indexOf(as(k, () => autoStatus1(st)))))] : autoStatus1(st);      // a group: as far as anyone came
   /* ---------- the end of the lesson: what was done, what is carried over, and the lesson record ----------
      Format: classroom-record.md of the lesson follow-up. Status: done, started, not reached; "skipped" = the teacher
      tapped it away, so it is not offered again. */
   const lessonStages = () => UNIT.stages.filter(s => s.type !== 'cover');
-  function autoStatus(st) {
-    const a = Object.values(R.ans[st.id] || {}).some(v => String(v || '').trim()), used = (T.used || {})[st.id] || 0;
+  function autoStatus1(st) {
+    if (st.type === 'cards') { const c = (T.cd || {})[st.id], u = (T.used || {})[st.id] || 0; return !c || !c.n ? 'not reached' : c.shown || u >= (st.min || 5) * 30 ? 'done' : 'started'; }
+    const a = Object.values(R.ans[st.id] || {}).some(v => String(v || '').trim()), used = (T.used || {})[st.id] || 0, min = st.min || 5;      // a stage without planned minutes counts as done only when something was really done
     if (R.sub[st.id] || T.ended[st.id]) return 'done';
     if (isGame(st)) { const s = gmLive(st); return Object.keys((T.gmHist || {})[st.id] || {}).length || T.wwScore ? 'done' : s && (s.log.length || Object.keys(s.place).length) ? 'started' : 'not reached'; }
     if (st.type === 'video') return (T.vdone || {})[st.part] ? 'done' : used > 20 ? 'started' : 'not reached';
-    if (st.type === 'task') return Object.keys((T.crit || {})[st.id] || {}).length || used >= st.min * 45 ? 'done' : a || used > 45 ? 'started' : 'not reached';
+    if (st.type === 'task') return Object.keys((T.crit || {})[st.id] || {}).length || used >= min * 45 ? 'done' : a || used > 45 ? 'started' : 'not reached';
     if ((st.type === 'goals' || st.type === 'check') && (UNIT.goals || []).every(g => (R.ans[st.id] || {})[g.id])) return 'done';
-    if (OPEN.includes(st.type)) return a || used >= st.min * 30 ? (used >= st.min * 30 ? 'done' : 'started') : used > 45 ? 'started' : 'not reached';
+    if (OPEN.includes(st.type)) return a || used >= min * 30 ? (used >= min * 30 ? 'done' : 'started') : used > 45 ? 'started' : 'not reached';
     return a ? 'started' : used > 45 ? 'started' : 'not reached';
   }
   const statusOf = st => (T.stat || {})[st.id] || autoStatus(st);
+  /* The clock starts with the first task that is sent and stops with "Finish lesson" (going back to the lesson lets it run on, unless the record is saved) */
+  function clockOn() { const at = T.stage; newDay(); T.stage = at; if (!T.started) { T.started = Date.now(); T.stopped = 0; T.anchor = paceFrom(); } }
+  function finBack() { if (T.finStop && !T.closed) T.stopped = 0; T.finStop = 0; }
+  /* A class can take several lessons. On a new day the page remembers how every task stood (T.base), so the record of the lesson holds
+     only what was done in it, and the clock starts from 0 */
+  const hash = x => { let h = 5381; for (const c of x) h = (h * 33 ^ c.codePointAt(0)) >>> 0; return h.toString(36); };
+  const sigT = st => hash(JSON.stringify([!!T.ended[st.id], (T.stat || {})[st.id] || '', (T.vdone || {})[st.part] || 0]));
+  const sigS = st => { const a = R.ans[st.id] || {}, given = Object.keys(a).filter(f => String(a[f] || '').trim() && a[f] !== (st.start || {})[f]).sort().map(f => [f, a[f]]), g = (R.gm || {})[st.id] || {}; return hash(JSON.stringify([given, !!R.sub[st.id], (T.crit || {})[st.id] || {}, (g.log || []).length, Object.keys(g.place || {}).length, Object.keys((T.gmHist || {})[st.id] || {}).length])); };
+  const SIG0 = hash(JSON.stringify([[], false, {}, 0, 0, 0]));
+  const usedNow = st => ((T.used || {})[st.id] || 0) - (((T.base || {}).used || {})[st.id] || 0);
+  function today(st) { const b = T.base; if (!b) return true; return usedNow(st) > 45 || b.t[st.id] !== sigT(st) || roster().some(k => as(k, () => sigS(st)) !== ((b.s[k] || {})[st.id] || SIG0)); }
+  const recStatus = st => { const s = statusOf(st); return today(st) || s === 'skipped' ? s : s === 'done' ? 'done earlier' : 'not reached'; };
+  function newDay() {
+    const day = localDay(), was = T.day || (T.started ? dayOf(T.started) : T.savedAt && T.stage ? dayOf(T.savedAt) : ''); if (was === day || (was && T.started && Date.now() - T.started < 216e5)) return false;      // a lesson that runs past midnight is still one lesson
+    if (was) { T.base = { t: {}, s: {}, used: { ...T.used } }; for (const st of UNIT.stages) T.base.t[st.id] = sigT(st); for (const k of roster()) T.base.s[k] = as(k, () => Object.fromEntries(UNIT.stages.map(st => [st.id, sigS(st)]))); T.play = {}; T.pic = null; for (const c of Object.values(T.cd || {})) c.sent = c.reveal = false; T.stage = null; T.started = T.stopped = T.finStop = T.closed = 0; T.recName = T.recAt = ''; T.rec = (T.rec || {}).course === undefined ? {} : { course: T.rec.course }; }
+    T.day = day; save('T', T); return !!was;      // a class opened for the very first time is no new day: the view stays where the teacher has just clicked
+  }
   function stopText() {
-    const L = lessonStages(), open1 = L.find(s => ['started', 'not reached'].includes(statusOf(s))), last = L.filter(s => ['done', 'started'].includes(statusOf(s))).pop();
+    const L = lessonStages(), open1 = L.find(s => ['started', 'not reached'].includes(statusOf(s))), last = L.filter(s => ['done', 'started'].includes(recStatus(s))).pop();
     if (!last) return 'before the first stage';
     if (!open1) return 'the whole lesson was finished';
     return statusOf(last) === 'started' ? 'in the middle of “' + last.nav + '”' : 'after “' + last.nav + '”';
   }
-  const localDay = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
+  const localDay = () => dayOf(Date.now());
+  const lessonDay = () => T.started && T.day ? T.day : localDay();      // a lesson that runs past midnight belongs to the day it began
+  const dayOf = t => { const d = new Date(t); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
+  const whoWas = () => roster().filter(k => T.names[k] || RS[k].name).map(nameOf).join(', ');
   function finishHtml() {
-    const L = lessonStages(), left = L.filter(s => statusOf(s) !== 'done'), done = L.filter(s => statusOf(s) === 'done'), rec = T.rec || {};
-    const row = s => { const v = statusOf(s); return '<li class="fr ' + v.replace(' ', '') + '"><span class="fn"><b>' + esc(s.nav) + '</b><small>' + s.min + ' min planned' + ((T.used || {})[s.id] ? ', ' + Math.max(1, Math.round(T.used[s.id] / 60)) + ' used' : '') + (v === 'started' ? ', started' : '') + '</small></span><span class="fb">' +
+    const L = lessonStages(), left = L.filter(s => statusOf(s) !== 'done'), done = L.filter(s => recStatus(s) === 'done'), old = L.filter(s => recStatus(s) === 'done earlier'), rec = T.rec || {};
+    const row = s => { const v = statusOf(s); return '<li class="fr ' + v.replace(' ', '') + '"><span class="fn"><b>' + NUM[s.id] + '. ' + esc(s.nav) + '</b><small>' + s.min + ' min planned' + (usedNow(s) > 0 ? ', ' + Math.max(1, Math.round(usedNow(s) / 60)) + ' used' : '') + (v === 'started' ? ', started' : '') + '</small></span><span class="fb">' +
       (v === 'done' ? '<button type="button" class="opt" data-st="' + s.id + '" data-to="started">Not finished</button>'
-        : '<button type="button" class="opt' + (v !== 'skipped' ? ' sel' : '') + '" data-st="' + s.id + '" data-to="carry">Carry over</button><button type="button" class="opt' + (v === 'skipped' ? ' sel' : '') + '" data-st="' + s.id + '" data-to="skipped">Skip</button><button type="button" class="opt" data-st="' + s.id + '" data-to="done">Was done</button>') + '</span></li>'; };
+        : '<button type="button" class="opt' + (v !== 'skipped' ? ' sel' : '') + '" data-st="' + s.id + '" data-to="carry">' + (UNIT.when_short && UNIT.when_short !== 'carry' ? 'Not finished' : 'Carry over') + '</button><button type="button" class="opt' + (v === 'skipped' ? ' sel' : '') + '" data-st="' + s.id + '" data-to="skipped">Skip</button><button type="button" class="opt" data-st="' + s.id + '" data-to="done">Was done</button>') + '</span></li>'; };
     const inp = (k, l, v, ph) => '<label>' + l + '<input data-rec="' + k + '" value="' + esc(rec[k] !== undefined ? rec[k] : v) + '" placeholder="' + esc(ph || '') + '"' + (k === 'date' ? ' type="date"' : '') + '></label>';
-    return '<section class="stage finish"><header class="sh"><div><h2>Finish the lesson</h2><p class="instr">' + (left.length ? 'These stages were not finished. They are carried over to the next lesson unless you tap Skip.' : 'Every stage was finished. Nothing is carried over.') + '</p></div></header>' +
-      '<ul class="flist">' + left.map(row).join('') + '</ul>' + (done.length ? '<details class="fdone"><summary>Finished stages (' + done.length + ')</summary><ul class="flist">' + done.map(row).join('') + '</ul></details>' : '') +
-      '<h3>For the record</h3><div class="frec">' + inp('date', 'Date', localDay()) + inp('course', 'Course', UNIT.record || '', 'course name or code') + inp('lessons', 'Lesson number(s)', '', 'for example 23–24') + inp('students', 'Who was there', '', 'names, with commas') + inp('stop', 'Where you stopped', '', stopText()) + '</div>' +
-      '<div class="foot"><button type="button" class="btn pri big" id="saveRes">Save the lesson record</button><button type="button" class="btn" id="finBack">Back to the lesson</button><span id="fmsg" role="status"></span></div></section>';
+    return '<section class="stage finish"><header class="sh"><div><h2>Finish lesson</h2><p class="instr">' + (left.length ? 'These stages were not finished. ' + ({ essential: 'The course plan saves the main speaking task for the next lesson, or sets it as homework. The other stages are left out.', writeoff: 'The course plan leaves them out.' }[UNIT.when_short] || 'They are carried over to the next lesson unless you tap Skip.') : 'Every stage was finished.' + (UNIT.when_short && UNIT.when_short !== 'carry' ? '' : ' Nothing is carried over.')) + '</p></div></header>' +
+      '<ul class="flist">' + left.map(row).join('') + '</ul>' + (done.length ? '<details class="fdone" open><summary>Finished today (' + done.length + ')</summary><ul class="flist">' + done.map(row).join('') + '</ul></details>' : '') + (old.length ? '<p class="fold1">Finished in earlier lessons, so not in today\u2019s record: ' + old.map(s => NUM[s.id] + '. ' + esc(s.nav)).join('; ') + '</p>' : '') +
+      '<h3>For the record</h3><div class="frec">' + inp('date', 'Date', lessonDay()) + inp('course', 'Course', UNIT.record || '', 'course name or code') + inp('stop', 'Where you stopped', '', stopText()) + '</div>' +
+      '<p class="fnote">The lesson number comes from the course records, and attendance from your raw notes. Press \u201cSave lesson record\u201d, then type #done in your raw notes.</p>' + (dirCan ? '<p class="fnote" id="dirLine"></p>' : '') +
+      '<div class="foot"><button type="button" class="btn pri big" id="saveRes">Save lesson record</button><button type="button" class="btn" id="finBack">Back to lesson</button><span id="fmsg" role="status"></span></div></section>';
   }
   function finishWire() {
     $$('[data-st]', app).forEach(b => b.onclick = () => { const id = b.dataset.st, to = b.dataset.to; if (to === 'carry') { const st = stageById(id); delete T.stat[id]; if (autoStatus(st) === 'done') T.stat[id] = 'started'; } else T.stat[id] = to; commit(); });
     $$('[data-rec]', app).forEach(i => i.oninput = () => { T.rec[i.dataset.rec] = i.value; save('T', T); });
-    $('#finBack').onclick = () => { finishing = false; paint(); };
-    $('#saveRes').onclick = () => { const need = [['course', 'the course'], ['lessons', 'the lesson number'], ['students', 'who was there']].filter(([k]) => !(T.rec[k] || (k === 'course' && UNIT.record))); saveResults(); T.closed = Date.now(); save('T', T); $('#fmsg').textContent = 'Saved to your downloads.' + (need.length ? ' Not filled in: ' + need.map(x => x[1]).join(', ') + '.' : ''); };
+    $('#finBack').onclick = () => { finishing = false; finBack(); commit(); };
+    $('#saveRes').onclick = async e => { const b = e.currentTarget, dl1 = b.dataset.dl; b.disabled = true; if (dirCan && !dirH && !dl1 && !await dirPick()) { b.disabled = false; b.dataset.dl = 1; b.textContent = 'Save to Downloads'; $('#fmsg').textContent = 'Nothing is saved yet: no folder was chosen.'; return; } const m = await saveResults(); T.closed = Date.now(); T.finStop = 0; save('T', T); if ($('#fmsg')) { $('#fmsg').textContent = m + (T.rec.course || UNIT.record ? '' : ' Not filled in: the course.'); $('#saveRes').disabled = false; $('#saveRes').textContent = 'Save lesson record'; delete $('#saveRes').dataset.dl; } dirSay(/could not be reached/.test(m) ? 'The folder could not be reached, so this record went to Downloads.' : ''); autoPaint(); if (!UNIT.sample) doneNote(m); };
+    dirSay();
   }
+  // a group: one record for the lesson; every answer carries the student's name, so the follow-up reads it like any other
   function buildRecord() {
+    const L = roster(); if (L.length < 2) return buildRecord1();
+    const all = L.map(k => [nameOf(k), as(k, buildRecord1)]), out = all[0][1].out, tag = (n, o) => Object.fromEntries(Object.entries(o || {}).map(([k, v]) => [n + ' \u00b7 ' + k, v]));
+    out.stages.forEach((row, i) => {
+      const rows = all.map(([n, r]) => [n, r.out.stages[i]]); row.status = recStatus(stageById(row.id));
+      if (row.game) { row.game = { rounds: rows.flatMap(([n, r]) => r.game.rounds.map(x => ({ student: n, ...x, answers: x.answers.map(y => ({ student: n, ...y })) }))), unfinished: null }; row.byStudent = rows.map(([n, r]) => ({ student: n, rounds: r.game.rounds.length, last: r.game.rounds.length ? r.game.rounds[r.game.rounds.length - 1].got : null, unfinished: r.game.unfinished })); return; }
+      row.byStudent = rows.map(([n, r]) => ({ student: n, answers: r.answers, score: r.marks ? r.marks.got + '/' + r.marks.max : '', submitted: r.submitted }));
+      const did = rows.filter(([, r]) => r.marks); row.answers = Object.assign({}, ...rows.map(([n, r]) => tag(n, r.answers))); row.submitted = rows.some(([, r]) => r.submitted);
+      if (did.length) { row.key = Object.assign({}, ...did.map(([n, r]) => tag(n, r.key))); row.marks = { f: Object.assign({}, ...did.map(([n, r]) => tag(n, r.marks.f))), got: did.reduce((a, [, r]) => a + r.marks.got, 0), max: did.reduce((a, [, r]) => a + r.marks.max, 0) }; }
+    });
+    out.goals = out.goals.map((g, i) => ({ ...g, byStudent: all.map(([n, r]) => ({ student: n, before: r.out.goals[i].before, after: r.out.goals[i].after, teacher: r.out.goals[i].teacher })) }));
+    const top = all[0][1].lines, cut = top.findIndex(x => x.startsWith('## ')), lines = cut < 0 ? top.slice() : top.slice(0, cut);
+    for (const [n, r] of all) { const c = r.lines.findIndex(x => x.startsWith('## ')); lines.push('# ' + n, ''); if (c >= 0) lines.push(...r.lines.slice(c)); else lines.push('(no answers)', ''); }
+    return { out, lines };
+  }
+  function buildRecord1() {
     const rec = T.rec || {}, gs = goalsStage(), ck = UNIT.stages.find(x => x.type === 'check'), rate = (st, g) => +((R.ans[(st || {}).id] || {})[g] || 0) || null;
-    const seen = lessonStages().filter(s => statusOf(s) === 'done' || statusOf(s) === 'started');
-    const out = { id: UNIT.id, unit: UNIT.title, record: UNIT.record || '', savedAt: new Date().toISOString(), course: rec.course !== undefined ? rec.course : UNIT.record || '', date: rec.date || localDay(), lessons: rec.lessons || '', students: String(rec.students || '').split(',').map(x => x.trim()).filter(Boolean), stop: rec.stop || stopText(),
+    const seen = lessonStages().filter(s => recStatus(s) === 'done' || recStatus(s) === 'started'), course = rec.course !== undefined ? rec.course : UNIT.record || '';
+    const out = { id: UNIT.id, unit: UNIT.title, record: UNIT.record || '', savedAt: new Date().toISOString(), final: true, course: UNIT.code && course === UNIT.record ? UNIT.code : course, courseName: course, date: rec.date || lessonDay(), lessons: '', students: [], stop: rec.stop || stopText(),
       sample: !!UNIT.sample, level: UNIT.level, minutesPlanned: UNIT.minutes, homework: ck && seen.includes(ck) ? ck.homework || '' : '', goals: (UNIT.goals || []).map(g => ({ id: g.id, goal: g.text, cefr: g.cefr || '', before: rate(gs, g.id), after: rate(ck, g.id), teacher: ck && T.crit[ck.id] && T.crit[ck.id][g.id] !== undefined ? CAN[T.crit[ck.id][g.id]] : '' })), leftOut: UNIT.leftOut || [], wordwallScore: T.wwScore || '', stages: [] };
-    const lines = ['# ' + UNIT.title + ' – lesson record' + (UNIT.sample ? ' (sample lesson)' : ''), '', 'Course: ' + (out.course || '(not filled in)') + ' · Lesson: ' + (out.lessons || '(not filled in)') + ' · Date: ' + out.date, 'Students: ' + (out.students.join(', ') || '(not filled in)'), 'Stopped: ' + out.stop, ''];
-    const list = (h, v) => { const x = lessonStages().filter(s => v.includes(statusOf(s))); if (x.length) lines.push(h + ': ' + x.map(s => s.nav).join('; ')); };
-    list('Done', ['done']); list('Carried over', ['started', 'not reached']); list('Skipped (not offered again)', ['skipped']);
+    const lines = ['# ' + UNIT.title + ' – lesson record' + (UNIT.sample ? ' (sample lesson)' : ''), '', 'Course: ' + (course || '(not filled in)') + (out.course !== course ? ' (' + out.course + ')' : '') + ' · Date: ' + out.date, 'Stopped: ' + out.stop, ''];
+    const list = (h, v) => { const x = lessonStages().filter(s => v.includes(recStatus(s))); if (x.length) lines.push(h + ': ' + x.map(s => s.nav).join('; ')); };
+    list('Done', ['done']); list('Done in earlier lessons', ['done earlier']); list('Carried over', ['started', 'not reached']); list('Skipped (not offered again)', ['skipped']);
     if (out.homework) lines.push('Homework: ' + out.homework);
     lines.push('');
     for (const st of lessonStages()) {
-      const base = { id: st.id, title: st.nav, type: st.type, status: statusOf(st), minPlanned: st.min, minUsed: Math.round(((T.used || {})[st.id] || 0) / 6) / 10 };
+      const base = { id: st.id, title: st.nav, type: st.type, status: recStatus(st), minPlanned: st.min, minUsed: Math.round(Math.max(0, usedNow(st)) / 6) / 10 };
+      if (!today(st)) { const m0 = marked(st) && R.sub[st.id] ? mark(st) : null; out.stages.push({ ...base, earlier: true, answers: {}, key: null, marks: null, submitted: false, ended: false, ...(m0 ? { earlierScore: m0.got + '/' + m0.max } : {}), ...(isGame(st) ? { game: { rounds: [], unfinished: null } } : {}) }); continue; }
       if (isGame(st)) {
         const hist = Object.values((T.gmHist || {})[st.id] || {}), s = gmLive(st), D = s ? gmDerive(st, s, gmVerdict(st, s)) : null;
-        const live = D && !D.done && (s.log.length || D.placed) ? { fmt: D.fmt, got: D.got, max: D.max, wrong: D.wrong, answers: gmAnswers(st, s, D) } : null;
+        const live = D && !D.done && (s.log.length || D.placed) ? { fmt: D.fmt, ...(D.fmt === 'maze' && mzGreen(gmCfg(st).look) ? { garden: 1 } : {}), got: D.got, max: D.max, wrong: D.wrong, answers: gmAnswers(st, s, D) } : null;
         out.stages.push({ ...base, game: { rounds: hist, unfinished: live }, wordwallScore: T.wwScore || '' });
         if (!hist.length && !live) continue;
         lines.push('## ' + st.nav);
-        const roundLines = (r, label) => { lines.push(label + ' · ' + GF[r.fmt][0] + ' · score ' + r.got + '/' + r.max + (r.points === undefined ? '' : ' · ' + r.points + (r.fmt === 'bet' ? ' in chips' : ' points')) + (r.wrong ? ' · ' + r.wrong + ' wrong' : '') + (r.at ? ' · ' + hhmm(r.at) : '')); r.answers.forEach(x => lines.push('- ' + x.def + ' → ' + (x.his || '(no answer)') + (x.his === x.key ? '' : '  (key: ' + x.key + ')'))); };
+        const roundLines = (r, label) => { lines.push(label + ' · ' + gfOf(r) + ' · score ' + r.got + '/' + r.max + (r.points === undefined ? '' : ' · ' + r.points + (r.fmt === 'bet' ? ' in chips' : ' points')) + (r.wrong ? ' · ' + r.wrong + ' wrong' : '') + (r.at ? ' · ' + hhmm(r.at) : '')); r.answers.forEach(x => lines.push('- ' + x.def + ' → ' + (x.his || '(no answer)') + (x.his === x.key ? '' : '  (key: ' + x.key + ')'))); };
         hist.forEach((r, i) => roundLines(r, 'Round ' + (i + 1))); if (live) roundLines(live, 'Unfinished round');
         lines.push(''); continue;
       }
       const a = readable(st, R.ans[st.id] || {}), has = Object.values(a).some(v => String(v || '').trim());
       const m = marked(st) && (has || R.sub[st.id] || T.ended[st.id]) ? mark(st) : null;
       const row = { ...base, model: st.model || '', answers: a, key: m ? readableKey(st) : null, marks: m && st.type === 'order' ? { ...m, f: Object.fromEntries(Object.entries(m.f).map(([f, v]) => [st.items.find(x => x.id === f).text, v])) } : m, submitted: !!R.sub[st.id], ended: !!T.ended[st.id] };
+      const ac = Object.entries((T.acc || {})[st.id] || {}); if (ac.length) row.accepted = Object.fromEntries(ac);
       const crit = (T.crit || {})[st.id]; if (st.type === 'task') row.criteria = st.criteria.map((c, i) => ({ text: c, teacher: crit && crit[i] !== undefined ? CAN[crit[i]] : '' }));
       out.stages.push(row);
       if (!has && !crit) continue;
       lines.push('## ' + st.nav + (m ? ' – ' + m.got + '/' + m.max : ''));
       for (const [f, v] of Object.entries(a)) if (String(v || '').trim()) lines.push('- ' + f + ': ' + String(v).replace(/\s*\n\s*/g, ' ') + (m && row.key[f] ? '  (key: ' + row.key[f].join(' / ') + '; ' + row.marks.f[f] + ' of ' + (st.marksEach || 1) + ')' : ''));
+      ac.forEach(([f, L]) => lines.push('- ' + f + ', accepted by the teacher although not on the list: ' + L.join(' / ')));
       if (row.criteria) row.criteria.filter(c => c.teacher).forEach(c => lines.push('- ' + c.text + ': ' + c.teacher));
       lines.push('');
     }
@@ -1746,11 +2614,16 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
   // letters and field codes mean nothing after the lesson: write what the student really chose
   function readable(st, a) {
     const o = {};
+    if (st.type === 'cards') return cdReadable(st, a);
+    if (st.type === 'model') return m3Readable(st, a);
+    if (st.type === 'two') { for (const it of st.items) if (!it.ex && parts(st, it.id).some(p => a[p])) o[it.id] = parts(st, it.id).map(p => a[p] || '').join(' \u2026 '); return o; }
     for (const [f, v] of Object.entries(a)) {
       if (st.items && (st.type === 'choice' || st.type === 'focus')) { const it = st.items.find(x => x.id === f); o[f] = v ? it.options['ABCD'.indexOf(v)] : ''; }
+      else if (st.type === 'bank') { const b = st.bank.find(x => x[0] === v); if (v) o[f] = b ? b[0] + ') ' + b[1] : v; }
       else if (st.type === 'goals' || st.type === 'check') { const g = (UNIT.goals || []).find(x => x.id === f); if (g) o[g.text] = v ? RATE[v - 1] : ''; else o[f] = v; }
-      else if (st.type === 'task') { const t = st.table, mm = t && f.match(new RegExp('^' + t.id + '(\\d)([abc])$')); if (mm) o['Risk ' + mm[1] + ', ' + t.head['abc'.indexOf(mm[2])]] = v; else if (st.choose && f === st.choose.id) o[st.choose.label] = v ? st.choose.options['ABCD'.indexOf(v)] : ''; else o[f] = v; }
+      else if (st.type === 'task') { const t = st.table, mm = t && f.match(new RegExp('^' + t.id + '(\\d)([abc])$')); if (mm) o['Row ' + mm[1] + ', ' + t.head['abc'.indexOf(mm[2])]] = v; else if (st.choose && f === st.choose.id) o[st.choose.label] = v ? st.choose.options['ABCD'.indexOf(v)] : ''; else o[f] = v; }
       else if (st.type === 'order') { const it = st.items.find(x => x.id === f); if (v) o[it ? it.text : f] = v; }
+      else if (st.type === 'lead') { const it = st.items.find(x => x.id === f); if (it && it.rank) { if (v) o[f] = rankOf(v).map((x, i) => (i + 1) + '. ' + it.rank[x - 1]).join('; '); } else o[f] = it && it.bullets ? String(v || '').split('\n').map(x => x.replace(/^\s*\u2022\s*/, '').trim()).filter(Boolean).join('; ') : v; }
       else o[f] = v;
     }
     // what a letter stands for: the question or the label the student saw
@@ -1758,11 +2631,131 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
     for (const [k, v] of st.type === 'order' ? Object.entries(o).sort((x, y) => x[1] - y[1]) : Object.entries(o)) { const l = lab.find(x => x.id === k); out[l ? l.label : k] = v; }
     return out;
   }
-  const readableKey = st => { const o = {}; for (const [f, acc] of Object.entries(st.keys)) { if (st.type === 'order') { o[st.items.find(x => x.id === f).text] = acc; continue; } const it = (st.type === 'choice' || st.type === 'focus') && st.items.find(x => x.id === f); o[f] = it ? acc.map(l => it.options['ABCD'.indexOf(l)]) : acc; } return o; };
-  function saveResults() {
-    const { out, lines } = buildRecord();
+  const readableKey = st => { const o = {}; for (const [f, acc] of Object.entries(st.keys)) { if (st.type === 'order') { o[st.items.find(x => x.id === f).text] = acc; continue; } if (st.type === 'bank') { o[f] = acc.map(L => L + ') ' + (st.bank.find(b => b[0] === L) || [])[1]); continue; } const it = (st.type === 'choice' || st.type === 'focus') && st.items.find(x => x.id === f); o[f] = it ? acc.map(l => it.options['ABCD'.indexOf(l)]) : acc; } return o; };
+  /* the course folder on the teacher's computer (Google Drive for desktop), chosen once in this browser. The record is written straight into it;
+     without it, or when it can't be reached, the record is downloaded as before. UNIT.folder = the course's own folder inside the chosen one */
+  const dirAuto = ROLE === 'teacher' && !!window.showDirectoryPicker && !!window.indexedDB, dirCan = dirAuto && !PANEL, dirKey = UNIT.folder ? 'courses' : room; let dirH = null;
+  const idb = (mode, fn) => new Promise((ok, no) => { const q = indexedDB.open('gcu-folder', 1); q.onupgradeneeded = () => q.result.createObjectStore('h'); q.onerror = () => no(q.error); q.onsuccess = () => { const x = q.result.transaction('h', mode), r = fn(x.objectStore('h')); x.oncomplete = () => { q.result.close(); ok(r.result); }; x.onerror = x.onabort = () => { q.result.close(); no(x.error); }; }; });
+  // every class of every course uses the same choice, so it must be the real "Course Admin": a course's folder alone, or a folder of old copies with the same names in it, is not accepted
+  const dirOk = h => !UNIT.folder || /^Course Admin( \(\d+\))?$/.test(h.name);
+  /* A class that had no `folder` yet kept the choice under its own room. When it is the real "Course Admin", it is taken over for every class, so that a new version never asks again */
+  async function dirKept() {
+    const h = await idb('readonly', o => o.get(dirKey)); if (h && dirOk(h)) return h;
+    const o = dirKey === room ? null : await idb('readonly', x => x.get(room)); if (!o || !dirOk(o)) return null;
+    idb('readwrite', x => x.put(o, dirKey)).catch(() => { }); return o;
+  }
+  if (dirAuto) dirKept().then(h => { dirH = h; auto.known = true; dirSay(); autoTick(true); }).catch(() => { auto.known = true; });
+  const dirIn = h => UNIT.folder && h.name !== UNIT.folder ? h.getDirectoryHandle(UNIT.folder) : h;
+  const dirName = () => UNIT.folder && dirH.name !== UNIT.folder ? dirH.name + ' \u203a ' + UNIT.folder : dirH.name;
+  async function dirPick() {      // true: a folder was chosen, and it is the right one
+    let h; try { h = await window.showDirectoryPicker({ id: 'gcu-courses', mode: 'readwrite' }); } catch (e) { return false; }      // closed without a choice
+    if (!dirOk(h)) { dirNo('Please choose \u201cCourse Admin\u201d itself, not \u201c' + h.name + '\u201d.'); return false; }
+    try { await dirIn(h); } catch (e) { dirNo('There is no \u201c' + UNIT.folder + '\u201d in \u201c' + h.name + '\u201d.'); return false; }
+    dirH = h; idb('readwrite', o => o.put(h, dirKey)).catch(() => { }); dirSay(); return true;
+  }
+  const dirNo = m => { dirSay(m); if (!$('#dirLine')) recNote('That is not the right folder', '<p>' + esc(m) + '</p><p>The page finds the course\u2019s own folder in it, and the choice then holds for every class.</p>'); };
+  function dirSay(msg) {
+    const l = $('#dirLine'); if (!l) return;
+    l.className = 'fnote dir ' + (dirH && !msg ? 'good' : 'warn');
+    l.innerHTML = (msg ? '<b>' + esc(msg) + '</b> ' : '') + (dirH ? '<span>' + (msg ? '' : '\u2713 ') + 'The record goes into <b>' + esc(dirName()) + '</b>.</span> ' : '<span><b>This will go to Downloads.</b> Choose the folder once, and every record goes there' + (UNIT.folder ? ': choose <b>Course Admin</b>, the page finds \u201c' + esc(UNIT.folder) + '\u201d in it' : '') + '.</span> ') + '<button type="button" class="btn' + (dirH ? '' : ' co') + '" id="dirBtn">' + (dirH ? 'Choose another folder' : 'Choose folder') + '</button>';
+    $('#dirBtn').onclick = dirPick;
+  }
+  async function dirSave(name, text) {
+    if (!dirH || (await dirH.requestPermission({ mode: 'readwrite' })) !== 'granted') return false;
+    await dirPut(await dirIn(dirH), name, text); return true;
+  }
+  async function dirPut(d, name, text) { const w = await (await d.getFileHandle(name, { create: true })).createWritable(); await w.write(text); await w.close(); }
+  /* One file per lesson. It keeps the name it got first, so a date or course corrected later never makes a second file.
+     The page writes it by itself while the lesson goes on ("final": false); "Save lesson record" makes it the final one.
+     Nothing is written before a student's first answer of the day (or a "Where you stopped"), so preparing a class leaves no file.
+     A fuller file that this page didn't write (another computer, answers cleared) is never lost: the page doesn't write over it by itself, and
+     "Save lesson record" keeps it beside the new one */
+  const recJson = t => { try { return JSON.parse(t.match(/```json\s*(\{[\s\S]*\})\s*```/)[1]); } catch (e) { return null; } };
+  const recWeight = o => ((o || {}).stages || []).reduce((n, s) => n + Object.values(s.answers || {}).filter(v => String(v == null ? '' : v).trim()).length + (s.game ? (s.game.rounds || []).reduce((m, x) => m + 1 + (x.answers || []).length, 0) + (((s.game.unfinished || {}).answers || []).length) : 0), 0);
+  const recWork = () => { const b = (T.base || {}).s || {}; return !!String((T.rec || {}).stop || '').trim() || roster().some(k => as(k, () => UNIT.stages.some(st => sigS(st) !== ((b[k] || {})[st.id] || SIG0)))); };
+  function recText(final) {
+    const { out, lines } = buildRecord(); out.final = final;
+    if (!T.recName) T.recName = [out.courseName, out.date, UNIT.title].filter(Boolean).join(' ').replace(/[\\/:*?"<>|]/g, '-') + ' – Unit answers.md';
+    if (!final) lines.splice(1, 0, '', 'Saved by the page during the lesson, ' + clock5(Date.now()) + '. The lesson was not closed with \u201cSave lesson record\u201d yet.');
     lines.push('## Data for the follow-up (JSON)', '', '```json', JSON.stringify(out, null, 1), '```', '');
-    dl([out.course, out.date, UNIT.title].filter(Boolean).join(' ').replace(/[\\/:*?"<>|]/g, '-') + ' – Unit answers.md', lines.join('\n'), 'text/markdown');
+    return { out, text: lines.join('\n'), name: T.recName };
+  }
+  const clock5 = t => { const d = new Date(t); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); };
+  // the file that is there now, when it holds more than the new one and isn't this page's own last one
+  async function fuller(d, name, out) {
+    let t; try { t = await (await (await d.getFileHandle(name)).getFile()).text(); } catch (e) { if (e.name === 'NotFoundError') return null; throw e; }
+    const o = recJson(t); return o && o.savedAt !== T.recAt && recWeight(o) > recWeight(out) ? t : null;
+  }
+  const auto = { st: '', at: 0, sig: '', busy: null };      // st: '' ready, ok, folder, ask, less, err
+  const recSig = o => hash(JSON.stringify({ ...o, savedAt: 0, final: 0, stages: o.stages.map(x => ({ ...x, minUsed: 0 })) }));
+  const autoSt = () => !dirAuto ? 'none' : !dirH && auto.known ? 'folder' : auto.st;
+  async function autoSave() {
+    if (!dirAuto || auto.busy || auto.off) return;
+    if (!dirH) { auto.st = 'folder'; autoPaint(); return; }
+    let go; auto.busy = new Promise(ok => { go = ok; });
+    try {
+      if ((await dirH.queryPermission({ mode: 'readwrite' })) !== 'granted') { auto.st = 'ask'; return; }
+      if (['folder', 'ask'].includes(auto.st)) auto.st = '';
+      if (passive || waiting) return;
+      if (!T.started || !recWork()) { if (auto.st !== 'err') auto.st = ''; return; }
+      const r = recText(!!T.closed), sig = recSig(r.out); if (sig === auto.sig && auto.st === 'ok') return;
+      const d = await dirIn(dirH); if (await fuller(d, r.name, r.out)) { auto.st = 'less'; return; }
+      if (auto.off) return; await dirPut(d, r.name, r.text); if (auto.off) return; auto.sig = sig; auto.at = Date.now(); auto.st = 'ok'; T.recAt = r.out.savedAt; save('T', T);
+    } catch (e) { auto.st = 'err'; } finally { auto.busy = null; go(); autoPaint(); }
+  }
+  // every five seconds: is it time? At most one file a minute, the first one at once
+  function autoTick(now) { if (ROLE !== 'teacher') return; if (now || auto.st !== 'ok' || Date.now() - auto.at > 55000) autoSave(); autoPaint(); }
+  function autoPaint() {      // the sign beside the clock: green only when the record really is in the folder
+    const net = $('#net'); if (!net || ROLE !== 'teacher') return; let b = $('#recSign');
+    if (!b) { b = document.createElement('button'); b.type = 'button'; b.id = 'recSign'; ($('#clock') || net).before(b); b.onclick = autoFix; }
+    let st = passive ? '' : autoSt(); const work = !st && !passive && T.started && recWork(); auto.wait = work ? auto.wait || Date.now() : 0;
+    if (work && Date.now() - auto.wait > 30000) st = 'err';      // there are answers and still no file: never stay silent, whatever the reason is
+    const done = T.closed && st === 'ok';
+    const [cls, tx, tip] = passive ? ['', '', ''] : {
+      '': ['idle', 'Record: waiting for answers', 'The page saves the record by itself from the first answer on. Folder: ' + (dirH ? dirName() : '')],
+      ok: ['good', (done ? 'Lesson record saved ' : 'Record saved ') + clock5(auto.at), 'In ' + (dirH ? dirName() : '') + (done ? '' : '. The page saves it again whenever something changes')],
+      folder: ['warn', PANEL ? 'Record not saved: choose the folder on the teacher page' : 'Record not saved: choose folder', 'The page can\u2019t save the lesson record by itself until you choose the folder'],
+      ask: ['warn', PANEL ? 'Record not saved: allow it on the teacher page' : 'Record not saved: click to allow', 'Chrome asks for the folder again. Click here, then choose \u201cAllow on every visit\u201d, and it won\u2019t ask again'],
+      less: ['warn', 'Record not saved: click to see why', 'Today\u2019s file in the folder has more answers than this page'],
+      err: ['warn', 'Record not saved: try again', 'The folder could not be reached. Is Google Drive running?'],
+      none: ['warn', 'Record: save it at the end', 'This browser can\u2019t save by itself. Use Chrome on the computer, or press \u201cSave lesson record\u201d at the end']
+    }[st];
+    b.hidden = !tx; b.className = 'recsign ' + cls; if (b.textContent !== tx) b.textContent = tx; b.title = tip;
+  }
+  async function autoFix() {
+    const st = autoSt();
+    if (!dirAuto) return recNote('This browser can\u2019t save by itself', '<p>At the end of the lesson, press <b>Finish lesson</b>, then <b>Save lesson record</b>. In Chrome on the computer the page saves the record by itself.</p>');
+    if (PANEL && (st === 'folder' || st === 'ask')) return;
+    if (st === 'folder') await dirPick();
+    else if (st === 'ask') { try { await dirH.requestPermission({ mode: 'readwrite' }); } catch (e) { } }
+    else if (st === 'less') return recNote('Today\u2019s file has more answers than this page', '<p>The page didn\u2019t write over it. This happens after \u201cClear all answers\u201d, or when the lesson began on another computer.</p><p>If this page has the right answers, press <b>Finish lesson</b>, then <b>Save lesson record</b>. The older file is kept beside the new one.</p>');
+    if (auto.busy) await auto.busy; auto.sig = ''; await autoSave();
+  }
+  function recNote(title, html, then) {      // a short message in the middle of the page
+    const old = $('#note'); if (old) old.remove();
+    const w = document.createElement('div'); w.id = 'note'; w.innerHTML = '<div class="nbox" role="dialog" aria-modal="true" aria-labelledby="noteT"><h2 id="noteT">' + esc(title) + '</h2>' + html + '<button type="button" class="btn pri big" id="noteOk">OK</button></div>';
+    const close = () => { w.remove(); document.removeEventListener('keydown', key, true); if (then) then(); }, key = e => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
+    document.body.appendChild(w); document.addEventListener('keydown', key, true); $('#noteOk', w).onclick = close; $('#noteOk', w).focus();
+  }
+  async function saveResults() {
+    if (auto.busy) await auto.busy; const { out, text, name } = recText(true);
+    try {
+      if (dirH && (await dirH.requestPermission({ mode: 'readwrite' })) === 'granted') {
+        const d = await dirIn(dirH), was = await fuller(d, name, out); let kept = '';
+        if (was) { kept = name.replace(' – Unit answers.md', '') + ' – earlier copy ' + clock5(Date.now()).replace(':', '.') + '.md'; await dirPut(d, kept, was); }
+        if (await dirSave(name, text)) {
+          T.recAt = out.savedAt; auto.sig = recSig(out); auto.at = Date.now(); auto.st = 'ok'; save('T', T);
+          return '\u2713 Saved in ' + dirName() + '.' + (kept ? ' The file that was there had more answers, so it is kept too, as \u201c' + kept + '\u201d.' : '');
+        }
+      }
+    } catch (e) { }
+    if (dirAuto) auto.st = dirH ? 'err' : 'folder';
+    dl(name, text, 'text/markdown'); return (dirH ? 'The folder could not be reached. ' : '') + 'Saved to your downloads.';
+  }
+  // a lesson ends with #done in the raw notes: say so at the moment it is due
+  function doneNote(m) {
+    if (!/^\u2713/.test(m)) return recNote('The record is in your Downloads', '<p>The follow-up can\u2019t find it there. ' + (dirCan ? 'Press <b>Choose folder</b> on this page, then <b>Save lesson record</b> again' : 'Move it to the course folder') + ' before you type <b>#done</b>.</p>');
+    recNote('Lesson record saved', '<p>Now type <b class="hd">#done</b> in your raw notes, if you haven\u2019t yet. That starts the follow-up.</p>');
   }
   function dl(name, text, type) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; document.body.appendChild(a); a.click(); a.remove(); }
 
@@ -1774,7 +2767,7 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
   function applyPoint(root, st) {
     $$('.pointed', root).forEach(e => e.classList.remove('pointed'));
     const p = ROLE === 'teacher' ? T.point : G.point;
-    if (!p || !st || p.id !== st.id) return;
+    if (!p || !st || p.id !== st.id || st.type === 'cards') return;
     const el = ptList(root)[p.i]; if (!el) return;
     el.classList.add('pointed');
     if (ROLE === 'student' && p.at !== lastPt) { lastPt = p.at; try { el.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (e) { } }
@@ -1792,7 +2785,9 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
   }, true);
 
   // the time spent on each stage: counted while the lesson clock runs and this page leads
-  if (ROLE === 'teacher') setInterval(() => { if (!T.started || !T.stage || passive || finishing || T.closed) return; T.used[T.stage] = (T.used[T.stage] || 0) + 1; if (T.used[T.stage] % 5 === 0) save('T', T); }, 1000);
+  if (ROLE === 'teacher') setInterval(() => { if (!T.started || T.stopped || !T.stage || passive || finishing || T.closed) return; T.used[T.stage] = (T.used[T.stage] || 0) + 1; if (T.used[T.stage] % 5 === 0) save('T', T); }, 1000);
+
+  if (ROLE === 'teacher') { setInterval(() => autoTick(), 5000); document.addEventListener('visibilitychange', () => { if (document.hidden) autoTick(true); }); }
 
   if (ROLE === 'teacher') document.addEventListener('keydown', e => {
     if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
@@ -1804,19 +2799,27 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
   });
 
   function fillAll() {
+    picPaint();
     if (ROLE === 'student') {
+      aplPaint();
       const st = stageById(G.stage), root = $('.stage', app); if (!st || !root) return;
+      if (st.type === 'cards') { cdStudent(root, st); return; }
+      if (st.type === 'model') m3Paint(root, st);
+      if (BOARD) { fill(root, st, 'student', S.ans[st.id], G.marks[st.id], G.keys[st.id], BSH.sid || BSH.key); if (isGame(st)) gmPaint(root, st, 'student'); applyPoint(root, st); return; }
       const shown = S.sub[st.id] || G.ended[st.id];
       fill(root, st, 'student', S.ans[st.id], shown ? G.marks[st.id] : null, G.keys[st.id], S.sub[st.id] || G.ended[st.id]);
       if (isGame(st)) gmPaint(root, st, 'student');
       applyPoint(root, st);
     } else {
+      barFill();
       const root = $('.stage', app);
       if (root && root.dataset.stage) {
-        const st = stageById(root.dataset.stage), has = R.sub[st.id] || T.ended[st.id];
+        const st = stageById(root.dataset.stage), has = R.sub[st.id] || T.ended[st.id], mk1 = !chkLive || !marked(st) || cur === '*' ? null : has ? mark(st) : EXAM.includes(st.type) ? liveMarks(st) : null;      // Check live off: no colours and no score on the teacher's page, before and after Submit
         setTimeout(() => { if (!viewAs) applyPoint(root, st); });
         if (viewAs) { const sn = teacherSnap(); fill(root, st, 'preview', R.ans[st.id], has ? sn.marks[st.id] : null, sn.keys[st.id], true); }
-        else fill(root, st, 'teacher', R.ans[st.id], marked(st) && has ? mark(st) : null, st.keys, true);
+        else fill(root, st, 'teacher', R.ans[st.id], mk1, keysShown(st), true); if (!viewAs) { tReveal(root, st); accPaint(root, st, mk1); }
+        if (st.type === 'cards') { cdTeacher(root, st); return; }
+        if (st.type === 'model' && !viewAs) m3Paint(root, st);
         const foot = $('[data-foot]', root);
         if (foot && viewAs) {
           const open = OPEN.includes(st.type), exam = EXAM.includes(st.type) && !st.keysless;
@@ -1824,21 +2827,23 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
             : open ? (R.sub[st.id] ? '<span class="tag done">\u2713 Sent</span><button type="button" class="btn" disabled>Change my answer</button>' : '<button type="button" class="btn pri" disabled>Send</button>')
               : exam ? (R.sub[st.id] ? '<span class="tag">\u2713 Sent</span>' : '<button type="button" class="btn pri" disabled>Send</button>') : '';
         }
-        else if (foot && marked(st)) { const m = mark(st); foot.innerHTML = (R.sub[st.id] ? '<span class="tag">\u2713 Submitted</span>' : '<span class="tag wait">Not submitted yet</span>') + '<span class="score">Score now: ' + m.got + ' / ' + m.max + '</span>'; }
+        else if (foot && cur === '*') foot.innerHTML = '';
+        else if (foot && marked(st)) { const m = mark(st); foot.innerHTML = (R.sub[st.id] ? '<span class="tag">\u2713 Submitted</span>' : '<span class="tag wait">Not submitted yet</span>') + (chkLive ? '<span class="score">Score now: ' + m.got + ' / ' + m.max + '</span>' : ''); }
         else if (foot && OPEN.includes(st.type)) foot.innerHTML = T.ended[st.id] ? '' : R.sub[st.id] ? '<span class="tag done">\u2713 Submitted</span>' : '<span class="tag wait">Not submitted yet</span>';
         if (isGame(st)) gmPaint(root, st, gmMode(st));
         const ww = $('[data-ww]', root), wwOn = isGame(st) && gmCfg(st).fmt === 'ww'; if (ww && wwOn !== !!ww.innerHTML) ww.innerHTML = wwOn ? '<p class="wait">The student plays the Wordwall game here. Ask the student to share this tab in the call; the game and the score box are above.</p>' : '';
         const trBox = $('[data-tr]', root);
         if (trBox && viewAs) { const want = T.tr[st.id] && st.transcriptPart ? '1' : ''; if (trBox.dataset.on !== want) { trBox.dataset.on = want; trBox.innerHTML = want ? '<details class="tr" open><summary>Transcript</summary><p>' + esc(UNIT.transcripts[st.transcriptPart]) + '</p></details>' : ''; } }
-        if (trBox && !trBox.innerHTML && st.transcriptPart && !viewAs) trBox.innerHTML = '<details class="tr"><summary>Transcript (yours; the student sees it only if you switch it on)</summary><p>' + esc(UNIT.transcripts[st.transcriptPart]) + '</p></details>';
+        if (trBox && !trBox.innerHTML && st.transcriptPart && !viewAs) trBox.innerHTML = '<details class="tr"><summary>Transcript: your own copy (the student doesn\u2019t see it)</summary><p>' + esc(UNIT.transcripts[st.transcriptPart]) + '</p></details>';
       }
       $$('[data-gsc]').forEach(el => { const gs = stageById(el.dataset.gsc), s = gmLive(gs), hist = Object.values((T.gmHist || {})[gs.id] || {}), D = s ? gmDerive(gs, s, gmVerdict(gs, s)) : null, last = hist[hist.length - 1]; el.textContent = D && (s.log.length || D.placed) ? D.got + '/' + D.max : last ? last.got + '/' + last.max : ''; });
       const stu = $('#stu'); if (stu) {
         const online = Date.now() - rAt < 9000, sv = stageById(R.view), k = lag(), al = $('#lag'), asl = $('.asl[data-asl]', app);
         if (al) { const h = k ? lagHtml(k) : ''; if (al._h !== h) { al._h = h; al.innerHTML = h; al.className = 'lag ' + k; al.hidden = !h; } }
         if (asl) { const tx = k === 'old' ? 'The student has an older version of this page. This is what it shows after a reload' : k ? 'NOT on the student\u2019s screen now. This is what the student sees after catching up' : !online ? 'Nobody is connected. This is what a student would see' : mir.free ? 'You are looking round. The student\u2019s page stays where it is' : 'This is exactly what the student sees now' + (T.stage ? '' : ' (no stage opened yet)'); if (asl.textContent !== tx) asl.textContent = tx; }
-        const gm = $('#gmMsg'); if (gm && gmSent && !trial) { const st = stageById(T.stage); if (gmSent !== T.stage) gmSent = null; else if (!k && ((R.gm || {})[gmSent] || {}).key === gmCfg(st).fmt + ':' + gmCfg(st).n) { gm.textContent = '\u2713 The student\u2019s screen shows the new round of ' + GF[gmCfg(st).fmt][0] + '.'; } else gm.textContent = k && k !== 'late' ? 'Not sent yet: ' + LAG[k].toLowerCase() + '.' : 'Sending the new round \u2026'; }
-        stu.innerHTML = (online ? '<b class="on">Online</b>' : '<b class="off">Not connected</b>') + (R.joined ? '' : ' · has not pressed Join yet') + (online ? ' · On the student’s screen: ' : ' · Last on the student’s screen: ') + esc(sv ? sv.nav : 'waiting screen') + (studentVideoLine() ? ' · ' + esc(studentVideoLine()) : '');
+        const gm = $('#gmMsg'); if (gm && gmSent && !trial) { const st = stageById(T.stage); if (gmSent !== T.stage) gmSent = null; else if (!k && ((R.gm || {})[gmSent] || {}).key === gmCfg(st).fmt + ':' + gmCfg(st).n) { gm.textContent = '\u2713 The student\u2019s screen shows the new round of ' + gf(gmCfg(st).fmt, gmCfg(st).look)[0] + '.'; } else gm.textContent = k && k !== 'late' ? 'Not sent yet: ' + LAG[k].toLowerCase() + '.' : 'Sending the new round \u2026'; }
+        const L1 = roster(); if (cur === '*') stu.innerHTML = '<b class="' + (L1.some(onl) ? 'on' : 'off') + '">' + L1.filter(onl).length + ' of ' + L1.length + ' connected</b>' + (studentVideoLine() ? ' \u00b7 ' + esc(studentVideoLine()) : '');
+        else stu.innerHTML = (online ? '<b class="on">Online</b>' : '<b class="off">Not connected</b>') + (R.joined ? '' : ' · has not pressed Join yet') + (online ? ' · On the student’s screen: ' : ' · Last on the student’s screen: ') + esc(sv ? sv.nav : 'waiting screen') + (studentVideoLine() ? ' · ' + esc(studentVideoLine()) : '');
       }
     }
   }
@@ -1847,7 +2852,10 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
     const up = net.up.filter(Boolean).length, el = $('#net'); if (!el) return;
     const other = ROLE === 'teacher' ? Date.now() - rAt < 9000 : Date.now() - gAt < 9000;
     el.className = 'net ' + (up ? (other ? 'good' : 'half') : 'bad');
-    el.textContent = !up ? 'No connection … trying again' : other ? (ROLE === 'teacher' ? 'Student connected' : 'Connected to your teacher') : (ROLE === 'teacher' ? 'Student not connected' : 'Teacher not connected');
+    if (HOME) { document.body.classList.remove('cut'); el.className = 'net good'; el.textContent = 'Homework'; el.title = 'Your answers are saved on this device'; return; }
+    if (BOARD) { boardStatus(); el.textContent = !up && !other ? 'No connection' : other ? 'Ready' : 'Panel closed'; el.className = 'net ' + (other ? 'good' : 'half'); return; }
+    el.textContent = ROLE === 'teacher' && up && many() && other ? roster().filter(onl).length + ' of ' + roster().length + ' connected' : !up ? 'No connection … trying again' : other ? (ROLE === 'teacher' ? 'Student connected' : 'Connected to your teacher') : (ROLE === 'teacher' ? 'Student not connected' : 'Teacher not connected');
+    if (ROLE === 'teacher') document.body.classList.toggle('hasboard', boardOn());
     if (ROLE === 'student') document.body.classList.toggle('cut', !up || !other);
     el.title = LOCAL ? 'Try-out on this computer' : up + ' of ' + RELAYS.length + ' routes open';
     let bar = $('#twice');
@@ -1855,19 +2863,61 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
       bar = document.createElement('div'); bar.id = 'twice'; bar.className = 'twice';
       bar.innerHTML = 'The teacher page is open in another tab or on another device, and that one is leading now. Close the other one, or <button type="button" class="btn">Lead from this page</button>';
       document.body.insertBefore(bar, $('#videoHost'));
-      $('button', bar).onclick = () => { born = Date.now(); passive = false; bar.remove(); push(0); };
+      $('button', bar).onclick = () => { born = Date.now(); passive = false; bar.remove(); askLead(); };
     } else if (!passive && bar) bar.remove();
-    if (ROLE === 'teacher' && VER && R.ver > VER && Date.now() - rAt < 9000 && !$('#newer')) { const nb = document.createElement('div'); nb.id = 'newer'; nb.className = 'twice'; nb.innerHTML = 'The student has a newer version of this lesson. <button type="button" class="btn">Reload this page</button>'; document.body.insertBefore(nb, $('#videoHost')); $('button', nb).onclick = () => location.replace(location.pathname + '?u=' + R.ver + location.hash); }
-    if (ROLE === 'teacher') { const c = $('#clock'); if (c) c.textContent = T.started ? mmss((Date.now() - T.started) / 1000) : '0:00'; }
+    if (ROLE === 'teacher' && VER && cur !== '*' && R.ver > VER && Date.now() - rAt < 9000 && !$('#newer')) { const nb = document.createElement('div'); nb.id = 'newer'; nb.className = 'twice'; nb.innerHTML = 'The student has a newer version of this lesson. <button type="button" class="btn">Reload this page</button>'; document.body.insertBefore(nb, $('#videoHost')); $('button', nb).onclick = () => location.replace(location.pathname + '?u=' + R.ver + location.hash); }
+    if (ROLE === 'teacher') { const c = $('#clock'); if (c) { c.textContent = T.started ? mmss(((T.stopped || Date.now()) - T.started) / 1000) : '0:00'; c.classList.toggle('stopped', !!T.stopped); c.title = T.stopped ? 'The clock is stopped' : 'Time since the start of the lesson'; } }
   }
-  setInterval(() => { paintStatus(); if (ROLE === 'teacher') fillAll(); else gmRefresh(); }, 1000);
-  function paint() { if (ROLE === 'teacher') paintTeacher(); else paintStudent(); paintStatus(); }
+  setInterval(() => { if (ROLE === 'teacher' && !passive && !waiting && newDay()) { viewId = firstView(); finishing = false; paint(); } paintStatus(); if (ROLE === 'teacher') fillAll(); else gmRefresh(); }, 1000);
+  /* a recording for a listening task: locked like the texts, opened with the key in the link. The bar stands outside #app, so that it plays on when the page is drawn again */
+  const AUD = { id: '', url: {} };
+  async function audioFor(st) {
+    let bar = $('#audbar'); const want = st && st.audio ? st.id : ''; if (AUD.id === want && (!!bar === !!want)) return; AUD.id = want;
+    if (bar) { const old = $('audio', bar); if (old) old.pause(); bar.remove(); } document.body.classList.toggle('hasaud', !!want); if (!want) return;
+    bar = document.createElement('div'); bar.id = 'audbar'; bar.innerHTML = '<b>' + esc(st.audio.label) + '</b><span class="audm">' + (MIRROR ? 'The recording plays on the student\u2019s own page.' : 'Loading the recording \u2026') + '</span>'; document.body.appendChild(bar); if (MIRROR) return;
+    try {
+      if (!AUD.url[st.id]) { const r = await fetch(st.audio.file); if (!r.ok) throw 0; const raw = new Uint8Array(await r.arrayBuffer()); AUD.url[st.id] = URL.createObjectURL(new Blob([await crypto.subtle.decrypt({ name: 'AES-GCM', iv: raw.slice(0, 12) }, roomKey, raw.slice(12))], { type: 'audio/mpeg' })); }
+      if (AUD.id !== st.id) return; const a = document.createElement('audio'); a.controls = true; a.src = AUD.url[st.id]; $('.audm', bar).replaceWith(a); ['play', 'pause', 'ended', 'timeupdate', 'loadedmetadata'].forEach(n => a.addEventListener(n, aplPaint)); aplPaint();
+    } catch (e) { const m = $('.audm', bar); if (m) m.textContent = 'The recording could not be loaded. Reload the page to try again.'; AUD.id = ''; aplPaint(); }
+  }
+  /* the play button at the top of a listening task works the player in the bar below. In Student view it is only a picture: the student plays the student's own copy */
+  // in a lesson the student can play a recording only after "Let student play audio". An older teacher page doesn't send the list: then nothing is locked. Homework is never locked
+  const audShut = () => ROLE === 'student' && !BOARD && !HOME && Array.isArray(G.play) && !G.play.includes(G.stage);
+  function aplPaint() {
+    const ab = $('#audbar'); if (ab) { const sh = audShut(), p = $('audio', ab); ab.hidden = sh; document.body.classList.toggle('hasaud', !sh); if (sh && p && !p.paused) p.pause(); }
+    const box = $('[data-apl]', app); if (!box) return; const b = $('[data-play]', box), n = $('span', box), a = $('#audbar audio'), bad = !a && !MIRROR && !AUD.id, shut = audShut();
+    const t = MIRROR || a ? (a && !a.paused ? '\u275A\u275A Pause' : '\u25B6 ' + (a && a.currentTime > 0 && !a.ended ? 'Continue audio' : 'Play audio')) : bad ? 'The recording could not be loaded' : 'Loading the recording \u2026', x = shut ? 'Your teacher will start the recording soon' : a && a.duration ? mmss(a.currentTime) + ' / ' + mmss(a.duration) : '';
+    box.hidden = BOARD; if (b.textContent !== t) b.textContent = t; b.disabled = !a; b.hidden = shut; n.className = shut ? 'wait' : ''; if (n.textContent !== x) n.textContent = x;
+  }
+  document.addEventListener('click', e => { const b = e.target.closest && e.target.closest('[data-play]'), a = b && $('#audbar audio'); if (!a || audShut()) return; if (a.paused) a.play().catch(() => { }); else a.pause(); });
+  function paint() { if (ROLE === 'teacher') paintTeacher(); else paintStudent(); paintStatus(); audioFor(ROLE === 'teacher' ? finishing ? null : stageById(viewId) : S.joined ? stageById(G.stage) : null); aplPaint(); }
+
+  /* a lead-in picture over the whole page. The teacher's click opens it for everybody, and the teacher closes it for everybody; a student can open and close it alone */
+  let picOwn = null, picOff = 0;
+  const picNow = () => { const id = ROLE === 'teacher' ? viewId : G.stage; if (picOwn && picOwn !== id) picOwn = null; if (MIRROR) return MV.pic ? id : null; const p = ROLE === 'teacher' ? T.pic : G.pic; if (ROLE === 'teacher' && (viewAs || finishing)) return null; return p && p.id === id && !(ROLE === 'student' && picOff === p.at) || picOwn === id ? id : null; };
+  function picPaint() {
+    const id = picNow(), st = id && stageById(id), l = st && st.lead, was = $('#bigpic'), want = l && l.img ? id : '';
+    if ((was ? was.dataset.id : '') === want) return; if (was) was.remove(); document.body.classList.toggle('haspic', !!want); if (ROLE === 'student' && !MIRROR && !BOARD) push(0); if (!want) return;
+    const d = document.createElement('div'); d.id = 'bigpic'; d.dataset.id = id; d.setAttribute('role', 'dialog'); d.setAttribute('aria-label', 'Picture'); d.innerHTML = '<img src="' + esc(l.img) + '" alt="' + esc(l.alt || '') + '"><p>' + esc(l.credit) + ' ' + esc(l.sourceName) + ', ' + esc(l.licence) + '</p><button type="button" class="btn">\u2715 Close' + (ROLE === 'teacher' ? ' for everybody' : '') + '</button>'; document.body.appendChild(d);
+  }
+  function picSet(on) { if (MIRROR) return; const id = ROLE === 'teacher' ? viewId : G.stage; if (ROLE === 'teacher') { T.pic = on ? { id, at: Date.now() } : null; commit(); } else { picOwn = on ? id : null; if (!on && G.pic) picOff = G.pic.at; } picPaint(); }
+  document.addEventListener('click', e => { if (pointOn || !e.target.closest) return; if (e.target.closest('#bigpic')) picSet(false); else if (e.target.closest('[data-zoom]')) picSet(true); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && $('#bigpic')) { e.preventDefault(); picSet(false); } });
 
   // a click on a moving picture makes it big; another click makes it small again
   document.addEventListener('click', e => { const f = e.target.closest && e.target.closest('figure.art'); if (f && !pointOn) f.classList.toggle('big'); });
   $('#unitName').textContent = UNIT.title;
+  await cdKeys();
   if (S.joined && ROLE === 'student' && !MIRROR) ytLoad();
   paint(); netStart();
+})();
+
+/* tell the stylesheet how much of the window the bars at the top and at the bottom take, so that each column can fill the rest and scroll on its own */
+(function () {
+  if (!window.ResizeObserver) return; const set = (n, e) => document.documentElement.style.setProperty(n, (e ? e.offsetHeight : 0) + 'px');
+  const top = document.querySelector('.top'); if (top) new ResizeObserver(() => set('--topH', top)).observe(top);
+  let aud = null; const ro = new ResizeObserver(() => set('--audH', aud && aud.isConnected ? aud : null));
+  new MutationObserver(() => { const a = document.getElementById('audbar'); if (a === aud) return; aud = a; ro.disconnect(); if (a) ro.observe(a); set('--audH', a); }).observe(document.body, { childList: true });
 })();
 
 /* teacher: tell the stylesheet how tall the video box is, so the stages list can sit beside it */

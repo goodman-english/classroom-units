@@ -1,0 +1,5 @@
+# Recorded sounds (samples.js), all public domain, from Wikimedia Commons
+- Dragon roars and snarls: "Monster growls.ogg" and "Monster growls 2.ogg" (PDSounds; a person growling), lowered and layered.
+- "Aargh": "Male pain grunts.ogg".
+- Applause: see applause.js.
+sound.js, game.js and index.html are edited by hand since 30 Dec 2026; mk.py is history, don't run it. Before the recordings: ../../old/v2-synth/.
