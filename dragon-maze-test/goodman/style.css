@@ -1067,6 +1067,7 @@ body.play.small .gm[data-fmt=maze]:has(.dmhost){height:calc(var(--usvh,1svh)*100
 .hwatch{margin:.6em 0 1em}.hwatch a{color:inherit;font-weight:600;display:inline-block;padding:4px 0}
 #share.two{place-items:start center}#share.two .shin{width:min(1080px,100%)}.shtwo{display:grid;grid-template-columns:1fr 1fr;gap:18px;width:100%;align-items:start}
 .shtwo section{display:grid;justify-items:center;align-content:start;gap:12px;border:2px solid var(--line);border-radius:16px;background:#fff;padding:16px 18px 18px;min-width:0}.shtwo h2{font-size:26px}.shtwo h2 span{font-size:16px;color:var(--teal);white-space:nowrap}
+.shproj{display:grid;justify-items:center;gap:6px;width:100%;border-top:1px solid var(--line);padding-top:12px;margin-top:2px}.shin .shproj p{font-size:16px}
 .shtwo [hidden]{display:none!important}.shtwo [data-qr]{display:grid;justify-items:center;gap:8px;width:100%}.shtwo .qr{width:min(320px,100%,42vh)}.shpick{width:100%;text-align:left}.shpick summary{cursor:pointer;font-weight:700;color:var(--tealD);min-height:32px;padding:4px 0}.shpick[open] summary{margin-bottom:6px}
 @media (max-width:800px){.shtwo{grid-template-columns:1fr}#share.two .shin{padding-top:44px}#share.two h1{font-size:1.5rem}}      /* one below the other; room for the Close button */
 .hspk{margin:0 0 14px;padding:10px 14px;border-left:4px solid var(--teal);background:var(--tealL);border-radius:0 10px 10px 0}
