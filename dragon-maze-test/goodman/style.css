@@ -780,7 +780,7 @@ body.hasaud{padding-bottom:110px}
 body:not(.student) .tmain .pick{cursor:pointer}.tpop{position:absolute;left:24px;right:24px;z-index:30;background:#fff;border:2px solid var(--teal);border-radius:10px;padding:10px;box-shadow:0 8px 24px rgba(0,0,0,.18)}.tpop .opt{min-width:0}
 
 /* several students, the page to share, the private panel */
-.jn{display:inline-flex;align-items:center;gap:10px;font:600 16px Montserrat,system-ui,sans-serif;margin:.9em 0 0}.jn input{width:11em;font:600 18px Calibri,Carlito,"Segoe UI",sans-serif;color:var(--ink);background:#fff;text-shadow:none}
+.jn{display:inline-flex;align-items:center;gap:10px;font:600 16px Montserrat,system-ui,sans-serif;margin:.9em 0 0}.jn input,.jn select{width:11em;font:600 18px Calibri,Carlito,"Segoe UI",sans-serif;color:var(--ink);background:#fff;text-shadow:none}
 .gate .jn{display:flex;justify-content:center;margin:0 0 18px}.cover .jn+.cvgo{margin-top:.6em}
 .stus,.brb{display:flex;gap:6px;flex-wrap:wrap}.stus{margin:0 0 10px}.chip{font:700 14px Montserrat,system-ui,sans-serif;border:2px solid var(--line);background:#fff;color:var(--tealD);border-radius:99px;min-height:38px;padding:4px 14px;cursor:pointer;display:inline-flex;align-items:center;gap:7px}
 .chip.on{background:var(--teal);border-color:var(--teal);color:#fff}.chip.out{color:var(--bad);border-style:dashed}.dot{width:9px;height:9px;border-radius:50%;background:#A9B4B5;flex:none}.dot.on{background:#2BA35F}.chip.on .dot.on{background:#8FF0B8}
@@ -918,7 +918,7 @@ body.teacher .top.fit3 .toptools{display:flex;grid-column:1/-1;order:9;flex-wrap
 @media(min-width:761px){body.teacher #app:has(.tmain>.stage.cover){zoom:var(--zp)}body.student #app:has(>.stage.cover){zoom:var(--zp)}body.student .stage.cover{--z:var(--zp)}body.student .cvr{max-height:calc((var(--uvh,1vh)*100 - var(--topH,64px) - 62px)/var(--z,1))}.cvcr{max-width:33%;text-align:right}body.teacher .tgrid:has(.tmain>.stage.cover){--z:var(--zp)}}
 /* with the name and the Join button on the cover there is less room, so the letters grow less */
 .cvr:has(.cvgo) .cvtxt h1{font-size:clamp(28px,calc(7.4cqw*min(var(--g),1.02)),96px)}.cvr:has(.cvgo) .cvs{font-size:clamp(14px,calc(2.1cqw*min(var(--g),1.2)),30px)}.cvr:has(.cvgo) .cvk{font-size:clamp(10px,calc(1.4cqw*min(var(--g),1.2)),20px)}
-.cover .jn{flex-wrap:wrap;gap:4px 10px}.cover .jn input{max-width:100%;min-width:0}
+.cover .jn{flex-wrap:wrap;gap:4px 10px}.cover .jn input,.cover .jn select{max-width:100%;min-width:0}
 /* the neutral look: a dark blue band at the top, like the Textbook Projector's (Sándor's yes, 30 Dec 2026) */
 body.brand-neutral .top{background:#1D3354;border-bottom-color:#2B5C9E}
 body.brand-neutral .top>.unit,body.brand-neutral .top>.clock,body.brand-neutral .top .cnt,body.brand-neutral .top .zp,body.brand-neutral .top>.who{color:#fff}
@@ -1007,6 +1007,12 @@ body.play:not(.small) .gm:not(.look-cards){--ah:max(400px,min(calc(var(--usvh,1s
 @keyframes gliblight{0%{filter:brightness(1)}20%,84%{filter:brightness(1.42) saturate(1.08)}100%{filter:brightness(.84)}}
 @keyframes glibaway{to{opacity:0}}
 .calm .gm.look-library.ph-open::before{filter:brightness(1.35)}.calm .gm.look-library.ph-open .gph>.gsign{animation:gfade .7s both,glibaway .9s 2.7s ease-in forwards!important}
+/* homework: the student's own settings of a game */
+.gset{display:inline-flex;align-items:center;gap:6px}.gmh .gset span{display:none}
+.hset{position:fixed;inset:0;z-index:60;display:grid;place-items:center;padding:14px;background:rgba(10,14,30,.55);overflow:auto}
+.hsetw{box-sizing:border-box;width:min(100%,460px);background:#fff;color:var(--ink,#1F2733);border-radius:18px;padding:20px 22px;box-shadow:0 22px 60px rgba(0,0,0,.45)}.hsetw h2{margin:0 0 12px}.hsetw .small{margin:14px 0}
+.hsetl{display:grid;gap:10px}.hsetl label{display:grid;grid-template-columns:minmax(0,9em) minmax(0,1fr);gap:10px;align-items:center;font-weight:600}.hsetl select{width:100%;min-height:42px;font:inherit}.hsetl .lookfix{color:var(--muted)}
+.hsetw .hrow{display:flex;flex-wrap:wrap;gap:10px;margin:0}
 /* full screen: only the game */
 .gfsb,.gsdb{display:inline-flex;align-items:center;gap:6px}.gsdb svg{display:none}
 body.gfull:has(.gm) .top,body.gfull:has(.gm) .tnav,body.gfull:has(.gm) .rail,body.gfull.teacher:has(.gm) .wwctl{display:none!important}
@@ -1058,3 +1064,4 @@ body.play.small .gm[data-fmt=maze]:has(.dmhost){height:calc(var(--usvh,1svh)*100
 .dmsay.small{top:auto;bottom:6px;transform:translate(-50%,0);padding:4px 12px;border-width:2px;border-radius:10px;width:max-content;max-width:96%}.dmsay.small b,.dmsay.small span{display:none}.dmsay.small em{margin:0;font-size:14px}
 @container (max-height:560px) and (max-aspect-ratio:1/1){.dmbar{padding-bottom:2px}.dmsay{padding:8px 12px}.dmsay b{font-size:17px}.dmsay span,.dmsay em{font-size:13px}}
 @container (max-height:330px) and (min-aspect-ratio:1/1){.dm3{position:relative}.dmbar{position:absolute;right:0;top:0;z-index:1;padding:0}.dmbar span{display:none}.dm3 .dmq{text-align:left;margin:0;max-width:none;padding-right:240px;min-height:36px;align-content:center}}
+.hwatch{margin:.6em 0 1em}.hwatch a{color:inherit;font-weight:600;display:inline-block;padding:4px 0}
