@@ -1,10 +1,6 @@
-Exam, October 2026
-The exam room in October: pencils, a clock, rain on the window. Somebody coughs.
+Exam, October 2026: raccoon
+A raccoon asleep in a tree: a small, contented snore, birds and leaves. Then a bottle clinks: it had a good night.
 
 Made with cover-sounds/mix.py.
 Recordings:
-- Clock ticking by natalie (PDSounds), public domain: https://commons.wikimedia.org/wiki/File:Clock_ticking.ogg
-- Pencil scratchings by gypsygirl (PDSounds), public domain: https://commons.wikimedia.org/wiki/File:Pencil_scratchings.ogg
-- Rain on a veranda by ezwa (PDSounds), public domain: https://commons.wikimedia.org/wiki/File:Rain_on_a_veranda_and_t.ogg
-- Man coughing by stilgar (PDSounds), public domain: https://commons.wikimedia.org/wiki/File:Man_coughing.ogg
-- Turning a page by planish (PDSounds), public domain: https://commons.wikimedia.org/wiki/File:Turning_a_page.ogg
+- Gentle breeze with a blackcap and a chaffinch singing by ezwa (PDSounds), public domain: https://commons.wikimedia.org/wiki/File:Gentle_breeze_and_birds_singing.ogg
