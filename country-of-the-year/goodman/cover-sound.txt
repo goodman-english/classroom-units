@@ -1,5 +1,5 @@
 Country of the Year
-The Danube at dusk: water against the quay, church bells from the other bank, one gull far away.
+The Danube at dusk: water against the quay, church bells from the other bank, one gull. A ship passes from left to right and sounds its horn.
 
 Made with cover-sounds/mix.py.
 Recordings:
