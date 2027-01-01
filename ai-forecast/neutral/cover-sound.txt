@@ -1,0 +1,7 @@
+Faster Than the Storm
+Inside the space station: a low hum and two signals. Then the storm below comes up: wind, one roll of thunder.
+
+Made with cover-sounds/mix.py.
+Recordings:
+- Howling wind by Tvabutzku1234, CC0: https://commons.wikimedia.org/wiki/File:Howling_wind.ogg
+- Thunder and rain on a veranda by ezwa (PDSounds), public domain: https://commons.wikimedia.org/wiki/File:Thunder_and_rain_on_a_v.ogg

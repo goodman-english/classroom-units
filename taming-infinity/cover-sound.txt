@@ -1,0 +1,6 @@
+Taming Infinity
+A tone that seems to rise for ever, over the night wind on the mountain. At the end it is caught in one chord.
+
+Made with cover-sounds/mix.py.
+Recordings:
+- Country night noise by hc (PDSounds), public domain: https://commons.wikimedia.org/wiki/File:Country_night_noise.ogg

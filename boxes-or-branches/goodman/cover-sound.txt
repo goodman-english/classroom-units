@@ -1,0 +1,8 @@
+Boxes or Branches
+A branch grows note by note, and the animals answer one after another: birds, a frog, a cat, a lion.
+
+Made with cover-sounds/mix.py.
+Recordings:
+- Gentle breeze with a blackcap and a chaffinch singing by ezwa (PDSounds), public domain: https://commons.wikimedia.org/wiki/File:Gentle_breeze_and_birds_singing.ogg
+- Whiskers' purr by Adam Cuerden, edited by X!, public domain: https://commons.wikimedia.org/wiki/File:Whiskers'_purr_edit.ogg
+- Lion roaring by த*உழவன், public domain: https://commons.wikimedia.org/wiki/File:Lion_raring-sound1TamilNadu178.ogg

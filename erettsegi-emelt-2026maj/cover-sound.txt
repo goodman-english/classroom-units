@@ -1,0 +1,9 @@
+Exam, May 2026
+The exam room in May: pencils, a clock, and birds outside the open window.
+
+Made with cover-sounds/mix.py.
+Recordings:
+- Clock ticking by natalie (PDSounds), public domain: https://commons.wikimedia.org/wiki/File:Clock_ticking.ogg
+- Pencil scratchings by gypsygirl (PDSounds), public domain: https://commons.wikimedia.org/wiki/File:Pencil_scratchings.ogg
+- Gentle breeze with a blackcap and a chaffinch singing by ezwa (PDSounds), public domain: https://commons.wikimedia.org/wiki/File:Gentle_breeze_and_birds_singing.ogg
+- Creaky wooden swivel chair by chocoholic (PDSounds), public domain: https://commons.wikimedia.org/wiki/File:Creaky_wooden_swivel_chair.ogg

@@ -1,0 +1,5 @@
+No Second Chances
+Three signals, lift-off, and then the silence of space, where the telescope opens.
+
+Made with cover-sounds/mix.py.
+No recordings: made in code.

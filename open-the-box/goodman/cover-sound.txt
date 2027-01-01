@@ -1,0 +1,5 @@
+Open the Box
+Deep underground: drops of water, a machine, a long wait. Then one flash.
+
+Made with cover-sounds/mix.py.
+No recordings: made in code.

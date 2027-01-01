@@ -917,8 +917,24 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
   function coverHtml(cv, extra) {       // the front cover of the Unit: painted picture, moving light, the title set by the page
     return '<div class="cvr' + (cv.credit ? ' cvphoto' : '') + '">' + (cv.img ? '<div class="cvimg" style="background-image:url(\'' + esc(cv.img) + '\')"></div>' : '') + '<canvas class="cvfx" data-art="' + esc(ANIM[cv.fx] ? cv.fx : 'fxcover') + '" aria-hidden="true"></canvas>' +
       '<div class="cvtxt"><p class="cvk">' + (UNIT.sample ? 'Sample lesson \u00b7 ' : '') + esc(UNIT.level) + ' \u00b7 ' + UNIT.minutes + ' minutes</p><h1>' + esc(UNIT.title) + '</h1><p class="cvs">' + esc(UNIT.subtitle) + '</p>' + (extra || '') + '</div>' + (ICON ? '<img class="cvlogo" src="' + ICON + '" alt="">' : '') +
+      (cv.sound && !MIRROR && !PANEL ? '<button type="button" class="cvsnd" data-cvs title="' + esc(cv.sound.what || '') + '"></button>' : '') +
       (cv.credit ? '<p class="cvcr">' + esc(cv.credit) + ' <a target="_blank" rel="noopener" href="' + esc(cv.source) + '">' + esc(cv.sourceName) + '</a>, ' + (cv.licenceUrl ? '<a target="_blank" rel="noopener" href="' + esc(cv.licenceUrl) + '">' + esc(cv.licence) + '</a>' : esc(cv.licence)) + '</p>' : '') + '</div>';
   }
+  // the sound of the cover: once, about 12 seconds. A browser plays nothing before the first tap, so it starts with the button, or with the student's "Join the lesson".
+  // Stopping it also switches it off for the next time on this device; playing it switches it on again
+  let cvA = null, cvT = 0; const CVS = 'gcu:coversound', cvOn = () => !!cvA && !cvA.paused && !cvA.ended && !cvT;
+  function cvPaint() {
+    const b = $('[data-cvs]', app), cv = coverStage(); if (!b) { cvStop(); return; }
+    if (!cvA) { cvA = new Audio(cv.sound.src); cvA.preload = 'auto'; ['play', 'pause', 'ended'].forEach(n => cvA.addEventListener(n, cvPaint)); cvA.addEventListener('error', () => { const x = $('[data-cvs]', app); if (x) x.hidden = true; }); }
+    b.hidden = !!cvA.error; const t = cvOn() ? '\u25A0 Stop the sound' : '\u266A Play the sound'; if (b.textContent !== t) b.textContent = t; b.classList.toggle('on', cvOn());
+  }
+  function cvPlay() { if (!cvA) return; clearInterval(cvT); cvT = 0; cvA.volume = 1; cvA.currentTime = 0; cvA.play().catch(() => { }); }
+  function cvStop() {      // fades out in under a second, also when the lesson moves on from the cover (an iPhone ignores the fading and simply stops)
+    if (!cvOn()) return; cvT = setInterval(() => { const v = cvA.volume - .08; if (v > 0 && cvA.volume > v) { cvA.volume = v; if (cvA.volume <= v + .01) return; } clearInterval(cvT); cvT = 0; cvA.pause(); cvPaint(); }, 50); cvPaint();
+  }
+  document.addEventListener('click', e => { const t = e.target.closest ? e.target : null; if (!t) return;
+    if (t.closest('[data-cvs]')) { const on = cvOn(); localStorage.setItem(CVS, on ? '0' : '1'); if (on) cvStop(); else cvPlay(); }
+    else if (t.closest('#join') && ROLE === 'student' && !HOME && (coverStage() || {}).sound && coverStage().sound.join !== false && localStorage.getItem(CVS) !== '0') cvPlay(); }, true);
   // a short start before the task: a picture and a few questions to talk about. Everyone sees it
   function leadHtml(st) {
     const l = st.lead; if (!l) return '';
@@ -2408,7 +2424,7 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
     if (t._h === h) return; t._h = h; t.innerHTML = h; $('#shareBtn').onclick = shareOpen; $$('[data-bgo]', t).forEach(b => b.onclick = () => sendMsg({ type: 'c', cmd: 'go', d: +b.dataset.bgo, id: Date.now() }));
   }
   function boardStatus() {      // the panel was closed: the task stays, and one button brings the panel back
-    const lost = Date.now() - gAt > 12000; if (!stageById(G.stage)) { const has = !!$('[data-panel]', app); if (has !== lost) { app.innerHTML = boardCover(); boardWire(); } }
+    const lost = Date.now() - gAt > 12000; if (!stageById(G.stage)) { const has = !!$('[data-panel]', app); if (has !== lost) { app.innerHTML = boardCover(); boardWire(); cvPaint(); } }
     let b = $('#twice'); const want = lost && !!stageById(G.stage);
     if (want && !b) { b = document.createElement('div'); b.id = 'twice'; b.className = 'twice'; b.innerHTML = 'The panel is closed. <button type="button" class="btn" data-panel="top">Open the panel</button><button type="button" class="btn" data-panel="win">Open it as an ordinary window</button>'; document.body.insertBefore(b, $('#videoHost')); boardWire(); } else if (!want && b) b.remove();
   }
@@ -3103,7 +3119,7 @@ if (m.ver && VER && m.ver > VER) {      // older files: load the new ones, up to
     box.hidden = BOARD; if (b.textContent !== t) b.textContent = t; b.disabled = !a; b.hidden = shut; n.className = shut ? 'wait' : ''; if (n.textContent !== x) n.textContent = x;
   }
   document.addEventListener('click', e => { const b = e.target.closest && e.target.closest('[data-play]'), a = b && $('#audbar audio'); if (!a || audShut()) return; if (a.paused) a.play().catch(() => { }); else a.pause(); });
-  function paint() { if (ROLE === 'teacher') paintTeacher(); else paintStudent(); paintStatus(); audioFor(ROLE === 'teacher' ? finishing ? null : stageById(viewId) : S.joined ? stageById(G.stage) : null); aplPaint(); }
+  function paint() { if (ROLE === 'teacher') paintTeacher(); else paintStudent(); paintStatus(); audioFor(ROLE === 'teacher' ? finishing ? null : stageById(viewId) : S.joined ? stageById(G.stage) : null); aplPaint(); cvPaint(); }
 
   /* a lead-in picture over the whole page. The teacher's click opens it for everybody, and the teacher closes it for everybody; a student can open and close it alone */
   let picOwn = null, picOff = 0;

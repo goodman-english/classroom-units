@@ -1,0 +1,9 @@
+Exam, October 2025
+The exam room: pencils, a clock, a page is turned. It begins with the school bell.
+
+Made with cover-sounds/mix.py.
+Recordings:
+- Clock ticking by natalie (PDSounds), public domain: https://commons.wikimedia.org/wiki/File:Clock_ticking.ogg
+- Pencil scratchings by gypsygirl (PDSounds), public domain: https://commons.wikimedia.org/wiki/File:Pencil_scratchings.ogg
+- Old school bell - 1 by ezwa (PDSounds), public domain: https://commons.wikimedia.org/wiki/File:Old_school_bell_1.ogg
+- Turning a page by planish (PDSounds), public domain: https://commons.wikimedia.org/wiki/File:Turning_a_page.ogg

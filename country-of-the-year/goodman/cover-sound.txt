@@ -1,0 +1,7 @@
+Country of the Year
+The Danube at dusk: water against the quay, church bells from the other bank, one gull far away.
+
+Made with cover-sounds/mix.py.
+Recordings:
+- Boat by a wharf - 2 by ezwa (PDSounds), public domain: https://commons.wikimedia.org/wiki/File:Boat_by_a_wharf_2.ogg
+- Gull 2 by avphillips (PDSounds), public domain: https://commons.wikimedia.org/wiki/File:Gull_2.ogg

@@ -1,0 +1,10 @@
+Exam, October 2026
+The exam room in October: pencils, a clock, rain on the window. Somebody coughs.
+
+Made with cover-sounds/mix.py.
+Recordings:
+- Clock ticking by natalie (PDSounds), public domain: https://commons.wikimedia.org/wiki/File:Clock_ticking.ogg
+- Pencil scratchings by gypsygirl (PDSounds), public domain: https://commons.wikimedia.org/wiki/File:Pencil_scratchings.ogg
+- Rain on a veranda by ezwa (PDSounds), public domain: https://commons.wikimedia.org/wiki/File:Rain_on_a_veranda_and_t.ogg
+- Man coughing by stilgar (PDSounds), public domain: https://commons.wikimedia.org/wiki/File:Man_coughing.ogg
+- Turning a page by planish (PDSounds), public domain: https://commons.wikimedia.org/wiki/File:Turning_a_page.ogg

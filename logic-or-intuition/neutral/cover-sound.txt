@@ -1,0 +1,5 @@
+Logic or Intuition?
+Exact clockwork on one side, a free wind on the other. They meet in one clear note: the idea.
+
+Made with cover-sounds/mix.py.
+No recordings: made in code.
